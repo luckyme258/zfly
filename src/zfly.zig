@@ -149,7 +149,7 @@ pub const text = @import("dwrite_text/text.zig");
 pub const text_edit = text_edit_mod;
 
 /// 版本号。与 `build.zig.zon` 的 `.version` 和 git tag 三处必须一致（起由测试守）。
-pub const version = "0.1.0";
+pub const version = "0.1.1";
 
 /// 单调时钟（纳秒）。给消费方自己量耗时用：框架内部打 `[prof]` 也是这个源，
 /// 消费方的数字和框架的数字才可比。别用 `std.time`（0.17 已经没 nanoTimestamp 了）。
