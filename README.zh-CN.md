@@ -95,7 +95,7 @@ b.installArtifact(exe);
 `dxgi`、`dwmapi`、`d3dcompiler_47`、`imm32`、`winhttp`…）和 C 源（stb image、qrcodegen）
 都已经挂在它身上，你不需要再挂一遍。
 
-完整的 12 行示例在 [`examples/hello`](examples/hello)。
+完整的 8 行示例在 [`examples/hello`](examples/hello)。
 
 ### 产品默认值 vs 用户配置
 

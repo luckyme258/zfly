@@ -106,7 +106,7 @@ b.installArtifact(exe);
 …) and C sources (stb image, qrcodegen) are already attached to it — you do not
 repeat any of that.
 
-A complete 12-line example lives in [`examples/hello`](examples/hello).
+A complete 8-line example lives in [`examples/hello`](examples/hello).
 
 ### Product defaults vs user config
 
