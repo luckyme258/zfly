@@ -9,7 +9,7 @@ ship — zfly calls `user32` / `d3d11` / `dxgi` / `dwrite` / `d3dcompiler_47`
 directly and draws every pixel itself.
 
 - **997 KB** ReleaseSmall exe, statically linked, nothing to install beside it
-- **247 headless tests**, green on every push
+- **254 headless tests**, green on every push
 - dirty-rect repaint, SDF rounded corners, CJK text, IME, tray icon, taskbar progress
 - Windows-only by design, MIT, Zig 0.17.1
 

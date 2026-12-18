@@ -60,13 +60,13 @@ without that context cannot be reviewed.
 Pass/fail is the `Build Summary` line, nothing else:
 
 ```
-Build Summary: 14/14 steps succeeded; 200/200 tests passed
+Build Summary: 17/17 steps succeeded; 254/254 tests passed
 ```
 
 Zig's test runner talks to the build system over a `--listen` pipe and echoes
 `failed command: "...\test.exe" ... --listen=-` when that pipe closes — on
 Windows this shows up even for a clean run. Judge by the summary above (or run
-the test binary by hand: it prints `All 200 tests passed.` and exits 0). The test
+the test binary by hand: it prints `All 254 tests passed.` and exits 0). The test
 step is marked `has_side_effects` so it actually re-runs instead of reporting
 `cached`.
 
