@@ -1,0 +1,34 @@
+# Changelog
+
+All notable changes to this project are documented here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
+versions use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-12-18
+
+First release under the name **zfly**.
+
+The framework is the continuation of a codebase published earlier under a
+different name in a separate repository. That repository's commit history and
+issue tracker are not migrated; this changelog starts fresh at 0.1.0.
+
+### Added
+
+- Native Win32 + Direct3D 11 UI renderer in one statically linked exe — no
+  WebView, no runtime to install, no third-party DLLs to ship.
+- Retained widget views layered over an immediate-mode scene: layout, solve and
+  draw are separate phases, so a frame can be patched without re-solving.
+- Dirty-rect repaint, SDF rounded corners, CJK text shaping and IME composition.
+- Tray icon, taskbar progress and taskbar thumbnail buttons.
+- Headless test suite: the renderer and layout engine run without a window, so
+  CI needs no display.
+- `tools/check-docs.ps1`: documentation gate that checks every `zig build <step>`
+  mentioned in the docs actually exists, that the bilingual pairs stay
+  structurally identical, and that the QUICKSTART snippet still matches
+  `examples/hello/src/main.zig` byte for byte.
+
+### Notes
+
+- Windows 10/11 x64 only, by design. Zig 0.17.1.
+- Pre-1.0: the API can change between releases, sometimes without deprecation.
+  Pin a commit if you need stability.

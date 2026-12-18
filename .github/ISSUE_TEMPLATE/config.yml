@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security report
+    url: https://github.com/luckyme258/zfly/security/advisories/new
+    about: Please report memory-safety issues privately, not as a public issue. See SECURITY.md.
+  - name: Question / usage help
+    url: https://github.com/luckyme258/zfly/discussions
+    about: Ask about the API, the demo panel, or how to put a view together.

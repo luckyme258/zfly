@@ -1,0 +1,24 @@
+# 编辑器层面的约定。和 .gitattributes 分工：
+#   .gitattributes 管 git 存/取时的行尾（钉死 *.zig = LF）
+#   .editorconfig  管人敲代码时编辑器自动产生的缩进与行尾
+# 两者都到位，`zig fmt --check` 才不会因为编辑器配置不同而误报。
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{yml,yaml,json}]
+indent_size = 2
+
+# Markdown 行尾两个空格是硬换行，不能被裁掉。
+[*.{md,markdown}]
+trim_trailing_whitespace = false
+
+# Windows 脚本保持 CRLF：PowerShell 5.1 对 LF 的 .ps1 兼容性不如 CRLF 稳。
+[*.ps1]
+end_of_line = crlf

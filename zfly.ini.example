@@ -1,0 +1,93 @@
+; zfly.ini —— 把本文件复制成 zfly.ini 放到程序同目录（或运行目录），
+; 启动时读一次，任意项都可以删掉（删掉就用内置默认值）。
+;
+; 颜色： #rrggbb 或 #rrggbbaa
+; 长度： 逻辑像素（会自动乘 DPI 缩放）
+; 字号： 逻辑磅值
+
+; ---------- 色板 ----------
+theme.bg          = #0E0F14
+theme.bar         = #16191F
+theme.card        = #1C2029
+theme.row         = #21262F
+theme.row_hover   = #333C4F
+theme.focus       = #294C73
+theme.accent      = #59B3FA
+theme.accent_alt  = #FA9E59
+theme.border      = #38404F
+theme.ink         = #DEE6F2
+theme.ink_dim     = #8C99AD
+
+; ---------- 窗口 ----------
+metrics.win_w     = 1100
+metrics.win_h     = 720
+
+; ---------- 顶栏 ----------
+metrics.topbar_h        = 48
+metrics.topbar_pad_l    = 16
+metrics.topbar_pad_r    = 12
+metrics.topbar_gap      = 12
+metrics.accent_bar_w    = 4
+metrics.icon_size       = 28
+
+; ---------- 主体 ----------
+metrics.sidebar_w = 320
+metrics.sidebar_gap = 10
+metrics.list_gap  = 8
+metrics.body_pad  = 16
+metrics.body_gap  = 16
+
+; ---------- 封面墙 ----------
+metrics.wall_card_w    = 150
+metrics.wall_gap       = 18
+metrics.wall_pad_x     = 20
+
+; ---------- 详情页 ----------
+metrics.detail_cover_w = 240
+metrics.detail_cover_h = 320
+
+; ---------- 卡片 ----------
+metrics.card_pad_x = 24
+metrics.card_pad_y = 20
+metrics.card_gap   = 14
+metrics.card_radius = 14
+metrics.icon_big   = 64
+
+; ---------- 行 ----------
+metrics.row_h            = 44
+metrics.row_gap          = 8
+metrics.row_pad_x        = 12
+metrics.row_gap_inner    = 10
+metrics.row_radius       = 10
+metrics.row_bar_w        = 3
+metrics.row_bar_w_focus  = 5
+metrics.row_bar_h        = 24
+
+; ---------- 按钮 ----------
+metrics.button_w      = 180
+metrics.button_h      = 36
+metrics.button_radius = 18
+
+; ---------- 字号 ----------
+metrics.size_title      = 15
+metrics.size_caption    = 12
+metrics.size_row        = 13
+metrics.size_card_title = 18
+metrics.size_body       = 13
+metrics.size_button     = 13
+
+; ---------- 滚动条 ----------
+; 宽度：轨道宽。圆角 0 = 自动取宽度一半（胶囊）
+scroll.width      = 6
+; thumb 最短长度
+scroll.min_thumb  = 24
+; thumb 最长长度 = 视口高 × 该比例（0.45 表示最多占视口 45%）
+scroll.max_ratio  = 0.45
+; 长度权重：thumb = 视口 × (视口/内容)^bias。>1 会压得更短
+scroll.bias       = 1.0
+; 圆角，0 = 自动
+scroll.radius     = 0
+; 轨道底色，全 0 = 不画
+scroll.track      = #00000000
+; 滚轮一格滚几行
+scroll.wheel_rows = 3

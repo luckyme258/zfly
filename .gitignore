@@ -1,0 +1,16 @@
+zig-out/
+.zig-cache/
+*.pdb
+
+# local runtime config (see zfly.ini.example)
+zfly.ini
+
+# frame flight recorder output (ZFLY_RECORD=1)
+frame.jsonl
+
+# throwaway screenshots and scratch images: local verification only, never committed
+/_*.png
+_scratch/
+
+# player log (ZFLY_MPV_LOG overrides the path)
+mpv.log

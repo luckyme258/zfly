@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Zig 0.17.1
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Format check (zig fmt --check)
+        run: zig fmt --check src build.zig examples
+
+      - name: Build (ReleaseSmall)
+        run: zig build -Drelease=true
+
+      - name: Docs self-check (commands, snippet, zh/en parity)
+        run: pwsh -NoProfile -File tools/check-docs.ps1
+
+      - name: Example compiles (examples/hello)
+        run: |
+          cd examples/hello
+          zig build
+
+      - name: Test (headless, D3D11 offscreen)
+        run: zig build test
+
+      - name: Report binary size
+        run: |
+          Get-ChildItem zig-out/bin | ForEach-Object {
+            "{0} {1:N1} KB" -f $_.Name, ($_.Length / 1KB)
+          }

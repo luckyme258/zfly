@@ -1,0 +1,77 @@
+name: Bug report
+description: Something renders wrong, crashes, or behaves differently than documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Numbers beat adjectives. "Startup takes 3 seconds" is a complaint;
+        "startup takes 2981 ms, of which 1545 ms is PNG decode" is a bug report.
+
+        Before filing, please check the **Known limitations** section of the README —
+        several things that look like bugs are documented trade-offs.
+
+  - type: input
+    id: zig-version
+    attributes:
+      label: Zig version
+      description: Output of `zig version`
+      placeholder: 0.17.1
+    validations:
+      required: true
+
+  - type: input
+    id: windows
+    attributes:
+      label: Windows build
+      description: Output of `winver`, or Settings → About → OS build
+      placeholder: Windows 11 26200.7309
+    validations:
+      required: true
+
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU and driver
+      description: From dxdiag → Display, or Device Manager → Display adapters → Driver version
+      placeholder: AMD Radeon HD 7480D, driver 15.201.1301.0
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: >
+        Either the smallest view that shows it (a few lines against the public API),
+        the exact steps on the demo panel (`zig build run`), or a command line.
+      render: zig
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: >
+        Re-run with `ZFLY_BENCH=1` and paste the `[prof]` lines. If it is a
+        click-target problem, also run with `ZFLY_HITDUMP=1` and include the
+        rectangles around the coordinates you clicked.
+      render: text
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I read the Known limitations section and this is not one of them
+          required: true
+        - label: This is not a self-supplied libmpv / mpv binary problem

@@ -1,0 +1,15 @@
+# 统一行尾，避免跨平台 checkout 把源码变成 CRLF。
+#
+# 为什么必须有这个文件：zig fmt 只认 LF，而 Windows 默认 core.autocrlf=true
+# 会把检出转成 CRLF。少了这几行，`zig fmt --check` 在任何 Windows 工作副本上
+# 都会永远报脏，格式化闸等于装不上。
+* text=auto
+*.zig text eol=lf
+*.c text eol=lf
+*.h text eol=lf
+*.zon text eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.md text=auto
+*.png binary
+*.ico binary

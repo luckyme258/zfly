@@ -1,0 +1,33 @@
+.{
+    // Zig 0.17 的包名与指纹：.name 决定模块身份，fingerprint 生成后固定不动。
+    // build.zig 里的 addModule("zfly") 必须与 .name 一致，否则 configure 阶段 panic。
+    .name = .zfly,
+    .version = "0.1.0",
+
+    // 指纹与 .name 绑定：改名会让指纹失效，编译器报错并给出期望值。
+    // 这个值就是 .name 改成 .zfly 后编译器给出的期望值，之后不再改动。
+    .fingerprint = 0x890dc54506fde34d, // Changing this has security and trust implications.
+
+    .minimum_zig_version = "0.17.1",
+
+    .dependencies = .{},
+
+    // 只列出仓内文件与目录，参与 hash 计算：源码 + 构建脚本 + 面向使用者的文档。
+    // docs/ 里只有截图，不放进来。
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "README.md",
+        "README.zh-CN.md",
+        "QUICKSTART.md",
+        "QUICKSTART.zh-CN.md",
+        "AGENTS.md",
+        "AGENTS.zh-CN.md",
+        "SECURITY.md",
+        "CHANGELOG.md",
+        "CONTRIBUTING.md",
+        "LICENSE",
+        "zfly.ini.example",
+    },
+}

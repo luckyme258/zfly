@@ -1,0 +1,18 @@
+.{
+    .name = .hello,
+    .version = "0.1.0",
+    // Delete this line when you fork the example, so the tooling generates a new one.
+    .fingerprint = 0x3610a686625a2540,
+    .minimum_zig_version = "0.17.1",
+
+    // A path dependency in 0.17 must be relative to the build root.
+    .dependencies = .{
+        .zfly = .{ .path = "../.." },
+    },
+
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+    },
+}

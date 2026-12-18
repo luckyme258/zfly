@@ -1,0 +1,32 @@
+name: Feature request
+description: Something the framework should do, or do differently
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        zfly stays small on purpose: no scripting layer, no WebView, no plugin
+        system, no product logic. A request that fits the existing shape (a
+        widget, a layout rule, a diagnostic hook, a renderer capability) is much
+        easier to accept than a new subsystem.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you building, and what does the framework make hard today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: API shape if you have one in mind — a call site says more than a paragraph
+      render: zig
+
+  - type: textarea
+    id: workaround
+    attributes:
+      label: What you do instead right now
+      description: Existing workaround, or "nothing, I cannot do it"
