@@ -329,3 +329,113 @@ test "peekSize 只读头，字节数不合规就拒" {
     try std.testing.expectEqual(@as(u32, 8), s.height);
     try std.testing.expectError(error.EmptyData, peekSize(&.{}));
 }
+
+test "fuzz：任意字节只许出图或报错，不许崩" {
+    // 普通 `zig build test` 只登记这个用例、不喂变异数据（空 corpus）。
+    // 上游 fuzz 通道在 0.17.1 还没打通：Windows 报 `--fuzz not yet implemented for windows`，
+    // Linux 报 `corrupted coverage file: pcs_len was zero`（纯 Zig 模块同样复发）。
+    // 所以它现在只起类型检查和空跑作用；真正抗畸形输入靠下面那组手写样本。
+    try std.testing.fuzz({}, fuzzDecode, .{});
+}
+
+fn fuzzDecode(_: void, smith: *std.testing.Smith) anyerror!void {
+    var buf: [64 * 1024]u8 = undefined;
+    const len = smith.sliceWithHash(&buf, 0);
+    const bytes = buf[0..len];
+
+    // 头部嗅探：成功就必须守住它自己声明的上限，失败是正常结局。
+    if (peekSize(bytes)) |sz| {
+        try std.testing.expect(sz.width > 0);
+        try std.testing.expect(sz.height > 0);
+        try std.testing.expect(sz.width <= max_side);
+        try std.testing.expect(sz.height <= max_side);
+    } else |_| {}
+
+    // 完整解码：要么出图，要么返回 DecodeError。越界、panic 都算 bug。
+    if (decodeRGBA8(bytes)) |d| {
+        defer d.deinit();
+        try std.testing.expect(d.width > 0);
+        try std.testing.expect(d.height > 0);
+        try std.testing.expect(d.width <= max_side);
+        try std.testing.expect(d.height <= max_side);
+        try std.testing.expectEqual(
+            @as(usize, d.width) * @as(usize, d.height) * 4,
+            d.pixels.len,
+        );
+    } else |_| {}
+}
+
+// ---- 畸形输入回归：SECURITY.md 承诺"绕过上限算 in scope"，下面几条是它的证据 ----
+//
+// 不是 fuzz：stb_image 已在 OSS-Fuzz 常驻多年，重复扫它收益低。
+// 这里钉的是 zfly 自己那三层闸（输入长度 / 单边 / 总像素）的顺序和边界。
+// decodeRGBA8 第一行就是 `try peekSize(bytes)`，所以下列错误一定在进 stb 解码前返回。
+
+/// 拿一份完整合法的 quad.png，只改 IHDR 里的宽高两个字段（偏移 16..24）。
+/// stbi_info 只读头、不校验 CRC，所以能读到伪造尺寸而不用造出完整数据。
+const Png = struct {
+    buf: [quad_png.len]u8,
+
+    fn init(w: u32, h: u32) Png {
+        var self: Png = undefined;
+        @memcpy(&self.buf, quad_png[0..quad_png.len]);
+        std.mem.writeInt(u32, self.buf[16..20], w, .big);
+        std.mem.writeInt(u32, self.buf[20..24], h, .big);
+        return self;
+    }
+
+    fn bytes(self: *const Png) []const u8 {
+        return &self.buf;
+    }
+};
+
+test "畸形 PNG：单边超 8192 在解码前就被 TooLarge 挡住" {
+    // 9000×9000 真解要 324 MB；这条证明它根本走不到分配那一步。
+    const p = Png.init(9000, 9000);
+    try std.testing.expectError(error.TooLarge, decodeRGBA8(p.bytes()));
+    try std.testing.expectError(error.TooLarge, peekSize(p.bytes()));
+}
+
+test "畸形 PNG：总像素超 24M 但单边合规，也要被挡住" {
+    // 8000×4000 = 32M > 24M，单边 8000 < 8192：走的是第二条闸，不是第一条。
+    const p = Png.init(8000, 4000);
+    try std.testing.expectError(error.TooLarge, decodeRGBA8(p.bytes()));
+}
+
+test "畸形 PNG：宽高为 0 不许解出图" {
+    // stb 自己的 info 就把 0 维拒了，所以实际走 DecodeFailed；
+    // peekSize 里的 EmptyImage 是同一结局的保险分支，两条都算合格。
+    const p = Png.init(0, 0);
+    if (decodeRGBA8(p.bytes())) |d| {
+        d.deinit();
+        return error.TestUnexpectedResult;
+    } else |e| {
+        try std.testing.expect(e == error.EmptyImage or e == error.DecodeFailed);
+    }
+}
+
+test "畸形 PNG：宽高 0xFFFFFFFF 不许把 c_int→u32 转崩" {
+    // 0xFFFFFFFF 进 stb 的 c_int 是 -1；裸 @intCast 到 u32 在 Debug 会 panic。
+    // 允许的唯一结局是干净报错。
+    const p = Png.init(0xFFFFFFFF, 0xFFFFFFFF);
+    if (decodeRGBA8(p.bytes())) |d| {
+        d.deinit();
+        return error.TestUnexpectedResult;
+    } else |e| {
+        try std.testing.expect(e == error.TooLarge or e == error.DecodeFailed);
+    }
+}
+
+test "畸形 PNG：截断在 IHDR 中途返回 DecodeFailed" {
+    try std.testing.expectError(error.DecodeFailed, decodeRGBA8(quad_png[0..20]));
+}
+
+test "畸形输入：超过 32 MB 在碰 stb 之前返回 InputTooLarge" {
+    // 只验证"长度闸在最前面"：内容不读，所以不 memset。
+    const a = std.heap.page_allocator;
+    const n = max_input_bytes + 1;
+    const buf = try a.alloc(u8, n);
+    defer a.free(buf);
+    try std.testing.expectError(error.InputTooLarge, decodeRGBA8(buf));
+    try std.testing.expectError(error.InputTooLarge, peekSize(buf));
+}
