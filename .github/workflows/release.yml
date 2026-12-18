@@ -1,0 +1,39 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Zig 0.17.1
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Build (ReleaseSmall)
+        run: zig build -Drelease=true
+
+      - name: Check the binary
+        shell: pwsh
+        run: |
+          $exe = "zig-out/bin/zfly.exe"
+          if (-not (Test-Path -LiteralPath $exe)) { throw "zfly.exe was not produced" }
+          $item = Get-Item -LiteralPath $exe
+          $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower()
+          "zfly.exe {0:N0} bytes" -f $item.Length
+          "sha256 $hash"
+          if ($item.Length -lt 500KB) { throw "unexpectedly small binary: $($item.Length) bytes" }
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: zig-out/bin/zfly.exe
+          generate_release_notes: true

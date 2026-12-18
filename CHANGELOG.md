@@ -4,6 +4,25 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-19
+
+### Added
+
+- Malformed-input regression tests for the image decoder: forged PNG headers
+  (side over 8192, pixel count over 24M, zero dimensions, 0xFFFFFFFF), a file
+  truncated inside IHDR, and a 32 MB + 1 byte buffer. Each one must fail before
+  any pixel memory is allocated.
+- A tag-triggered release workflow: pushing `v*` builds the exe on CI and
+  uploads it to the release.
+
+### Changed
+
+- Banned-word checks in the publish pipeline are case-insensitive, and the sync
+  commit subject is checked against the same list.
+
+### Notes
+
+- Test count 247 → 254. No public API change.
 ## [0.1.0] - 2026-12-18
 
 First release under the name **zfly**.
