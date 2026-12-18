@@ -148,6 +148,33 @@ lays out at `1184×661` even with a native title bar. `create(alloc, io)` is jus
 | Theme | full palette + metrics, hot-reloaded from `zfly.ini`, runtime swap through `ViewApi.cfgMut()` |
 | System integration | native file dialog (modern `IFileDialog`: open/save/pick-folder, can follow dark), clipboard text, file drop, `ShellExecute` for links / files / reveal-in-Explorer, window icon (`.ico` or system default), single instance (named mutex + raise the existing window) |
 
+## How zfly compares
+
+Zig has three other UI options worth looking at before choosing. All three are
+older and larger than zfly, and for most projects they are the safer choice.
+
+| | zfly | [dvui](https://github.com/david-vanderson/dvui) | [capy](https://github.com/capy-ui/capy) | [mach](https://github.com/hexops/mach) |
+|---|---|---|---|---|
+| Model | retained widgets over an immediate-mode scene | immediate mode | wrappers around OS-native controls | game engine and graphics toolkit |
+| Who draws | zfly itself, into a D3D11 target | the backend | the OS | the engine, several GPU backends |
+| Platforms | Windows 10/11 x64 | Windows, macOS, Linux, web | Windows, Linux, web | Windows, macOS, Linux, web |
+| Footprint | one statically linked exe, no runtime | Zig plus a windowing backend | Zig plus the OS toolkits | a full engine |
+| Maturity | 0.1.0, 2026, one maintainer | about 1.8k stars, since 2022 | about 2.7k stars, since 2021 | about 4.9k stars, since 2021 |
+
+Choose by what you cannot compromise on:
+
+- **Linux, macOS or the web.** zfly does not run there. Use dvui or capy.
+- **Controls that the OS draws**, so the app matches the system look with little
+  work. That is capy; zfly implements every widget itself.
+- **A game, or a 3D scene.** That is mach; zfly has no 3D path.
+- **Windows only, one small exe, and CJK text you tune pixel by pixel.** That is
+  the case zfly was built for: no runtime, no DLLs, 997 KB, DirectWrite shaping
+  and IME composition in-tree.
+
+If star count, a second maintainer or a longer track record matters, the other
+three are the safer bet. zfly's bet is narrow on purpose: one platform, one GPU
+API, no dependencies.
+
 ## System integration: what you hand to the OS
 
 The UI is self-drawn, but file dialogs, the clipboard, drops and "open with the

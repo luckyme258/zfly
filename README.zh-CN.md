@@ -134,6 +134,32 @@ const app = try zfly.App.createWith(alloc, init.io, .{
 | 主题 | 完整调色板与度量，从 `zfly.ini` 热重载，运行时可通过 `ViewApi.cfgMut()` 换 |
 | 系统集成 | 原生文件对话框（新式 `IFileDialog`：打开/保存/选目录，可跟深色）、剪贴板文本、拖放收文件、`ShellExecute` 打开链接/文件/在资源管理器里定位、窗口图标（`.ico` 或系统默认）、单实例（互斥体判重 + 把已有窗口提到前台） |
 
+## 和同类比
+
+Zig 做界面还有三个选项，选之前值得比一比。三个都比 zfly 老、比它大，多数
+项目用它们更稳妥。
+
+| | zfly | [dvui](https://github.com/david-vanderson/dvui) | [capy](https://github.com/capy-ui/capy) | [mach](https://github.com/hexops/mach) |
+|---|---|---|---|---|
+| 模型 | 保留式控件叠在即时模式场景上 | 纯即时模式 | 包住系统原生控件 | 游戏引擎 + 图形工具 |
+| 谁画 | zfly 自己画进 D3D11 目标 | 后端画 | 系统画 | 引擎画，多套 GPU 后端 |
+| 平台 | Windows 10/11 x64 | Windows、macOS、Linux、Web | Windows、Linux、Web | Windows、macOS、Linux、Web |
+| 体积 | 一个静态链接 exe，无运行时 | Zig + 一个窗口后端 | Zig + 系统工具包 | 一整套引擎 |
+| 成熟度 | 0.1.0，2026 年，单人维护 | 约 1.8k star，2022 年起 | 约 2.7k star，2021 年起 | 约 4.9k star，2021 年起 |
+
+按“哪一条不能妥协”来选：
+
+- **要 Linux、macOS 或 Web。** zfly 跑不了，用 dvui 或 capy。
+- **想让系统画控件**，应用外观自动跟系统一致、自己少干活。那是 capy；
+  zfly 每个控件都自己实现。
+- **做游戏，或需要 3D。** 那是 mach；zfly 没有 3D 通路。
+- **只做 Windows、要一个极小的 exe、中文文字要能逐像素调。** 这正是 zfly
+  被造出来的场景：无运行时、无 DLL、997 KB，DirectWrite 整形与输入法组字
+  都在仓内。
+
+如果在乎 star 数、第二个维护者或更长的履历，上面三个是更稳的选择。zfly
+的赌注是窄的：一个平台、一套 GPU API、零依赖。
+
 ## 系统集成：自绘之外那部分交给系统
 
 界面是自绘的，但文件对话框、剪贴板、拖放、默认程序打开这些必须由系统来做。
