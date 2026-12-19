@@ -6,9 +6,16 @@ on:
   pull_request:
   workflow_dispatch:
 
+# 同一分支只保留最新一次运行：连续 push 时自动取消上一轮，省分钟也省等待
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows:
     runs-on: windows-latest
+    # 防止卡死空耗额度；正常一轮约 4~5 分钟
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
