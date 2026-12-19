@@ -1295,6 +1295,80 @@ pub const Backend = struct {
         return g_cov_dump == 1;
     }
 
+    /// `ZFLY_FRAME_DUMP=<n>`：第 n 次 Present 之后把 canvas 原样落盘到
+    /// `_scratch\frame_<n>.bmp`（D3D11 画布，不经 DWM 和显示驱动）。
+    /// 为什么不用屏幕截图：虚拟显示器上的 BitBlt 会把颜色压成二值，
+    /// 抗锯齿灰边全丢，判不了"笔画是不是半透明"这类问题。
+    var g_frame_dump_state: u8 = 255; // 255 = 还没读过，0 = 关，1 = 开
+    var g_frame_dump_at: u32 = 0;
+    var g_present_n: u32 = 0;
+    var g_frame_dump_done: bool = false;
+    fn frameDumpTarget() u32 {
+        if (g_frame_dump_state == 255) {
+            g_frame_dump_state = 0;
+            var buf: [24]u16 = undefined;
+            const key = std.unicode.utf8ToUtf16LeStringLiteral("ZFLY_FRAME_DUMP");
+            const n = GetEnvironmentVariableW(key, &buf, buf.len);
+            if (n > 0 and n <= buf.len) {
+                var v: u32 = 0;
+                var i: usize = 0;
+                while (i < n) : (i += 1) {
+                    const c = buf[i];
+                    if (c < '0' or c > '9') break;
+                    v = v * 10 + (c - '0');
+                }
+                if (v > 0) {
+                    g_frame_dump_at = v;
+                    g_frame_dump_state = 1;
+                    std.debug.print("[framedump] env at={d}\n", .{v});
+                } else {
+                    std.debug.print("[framedump] env off n={d}\n", .{n});
+                }
+            }
+        }
+        return if (g_frame_dump_state == 1) g_frame_dump_at else 0;
+    }
+
+    /// 把 canvas 拷到 staging 再整块 memcpy 出来，落盘一张 32 位 BMP。
+    fn dumpFrame(self: *Backend, n: u32) void {
+        std.debug.print("[framedump] enter {d}\n", .{n});
+        const canvas = self.canvas orelse {
+            std.debug.print("[framedump] no canvas\n", .{});
+            return;
+        };
+        const stg = self.probeStage() orelse {
+            std.debug.print("[framedump] no stage\n", .{});
+            return;
+        };
+        const w: usize = self.width;
+        const h: usize = self.height;
+        const page = std.heap.page_allocator;
+        const px = page.alloc(u8, w * h * 4) catch {
+            std.debug.print("[framedump] alloc fail\n", .{});
+            return;
+        };
+        defer page.free(px);
+        const box = dx.Box{ .left = 0, .top = 0, .front = 0, .right = @intCast(w), .bottom = @intCast(h), .back = 1 };
+        self.context.vtbl.CopySubresourceRegion(self.context, stg, 0, 0, 0, 0, canvas, 0, @ptrCast(&box));
+        var m: dx.MappedSubresource = undefined;
+        const hr = self.context.vtbl.Map(self.context, stg, 0, dx.D3D11_MAP_READ, 0, &m);
+        if (!dx.succeeded(hr) or m.data == null) {
+            std.debug.print("[framedump] map fail hr=0x{x}\n", .{@as(u32, @bitCast(hr))});
+            return;
+        }
+        const base: [*]const u8 = @ptrCast(m.data.?);
+        const pitch: usize = m.row_pitch;
+        var y: usize = 0;
+        while (y < h) : (y += 1) {
+            @memcpy(px[y * w * 4 ..][0 .. w * 4], (base + y * pitch)[0 .. w * 4]);
+        }
+        self.context.vtbl.UnMap(self.context, stg, 0);
+        var name: [96]u8 = undefined;
+        const path = std.fmt.bufPrint(&name, "_scratch\\frame_{d}.bmp", .{n}) catch return;
+        writeBgraBmp(path, w, h, px);
+        std.debug.print("[frame] {s} {d}x{d}\n", .{ path, w, h });
+    }
+
     /// 32 位 BMP（BI_RGB，自下而上）。不用 PNG 是为了不引编码器：
     /// 探针产物只要人能看、能算，BMP 的代价是多占几 MB 磁盘。
     fn writeBgraBmp(path: []const u8, w: usize, h: usize, rgba: []const u8) void {
@@ -1997,6 +2071,14 @@ pub const Backend = struct {
         }
         self.buf_full = false;
         self.buf_dirty.reset();
+        if (frameDumpTarget() > 0) {
+            g_present_n += 1;
+            std.debug.print("[framedump] call {d}/{d}\n", .{ g_present_n, g_frame_dump_at });
+            if (!g_frame_dump_done and g_present_n >= g_frame_dump_at) {
+                g_frame_dump_done = true;
+                self.dumpFrame(g_present_n);
+            }
+        }
 
         const tb_blit: u64 = if (self.bench_on) win32.nowNs() else 0;
         const hr_present = self.swap.vtbl.Present(self.swap, 1, 0);
