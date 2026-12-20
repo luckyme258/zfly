@@ -7,8 +7,9 @@
 //! 四条踩过的坑，改代码前先看：
 //!   1) `lpApplicationName` 必须是**裸路径**。带引号 → err=123 ERROR_INVALID_NAME。
 //!      只有 `lpCommandLine` 里的 argv 才需要引号。
-//!   2) `CREATE_BREAKAWAY_FROM_JOB` 可能被外层策略拒（err=1223 ERROR_CANCELED），
-//!      此时必须**去掉它重试**，否则整个派生失败。
+//!   2) `CREATE_BREAKAWAY_FROM_JOB` 可能被外层 Job 策略拒（err=1223 ERROR_CANCELED，
+//!      或 5 ERROR_ACCESS_DENIED——任务计划程序 `/ru ... /it` 实测回 5），此时必须
+//!      **去掉它重试**，否则整个派生失败。#17：判据不枚举错误码，任何失败都退一次。
 //!   3) Job 的 LimitInfo 结构体布局必须与 winnt.h 逐字一致（64/144 字节），
 //!      偏一个字段位 `SetInformationJobObject` 就静默失败。见下方 comptime 断言。
 //!   4) 被拉起的程序对未知选项未必宽容（mpv 是直接 fatal 退出），这层只管派生，
@@ -258,14 +259,23 @@ pub fn spawn(alloc: std.mem.Allocator, argv: []const []const u8, opts: Options) 
 
     var ok = CreateProcessW(app.ptr, cmd.ptr, null, null, 0, flags, null, if (cwd_z) |c| c.ptr else null, &si, &pi);
     if (ok == 0 and opts.breakaway) {
-        // 1223 ERROR_CANCELED：外层 Job 不许脱离。去掉 BREAKAWAY 再来一次
-        const err = GetLastError();
-        if (err == 1223) {
-            flags &= ~CREATE_BREAKAWAY_FROM_JOB;
-            ok = CreateProcessW(app.ptr, cmd.ptr, null, null, 0, flags, null, if (cwd_z) |c| c.ptr else null, &si, &pi);
+        // BREAKAWAY 表达的是"想脱离"，不是"必须脱离"：外层 Job 拒绝时去掉这位重试一次，
+        // 退化成"继承父 Job"完全可接受。判据故意不枚举错误码——同一个拒绝在不同宿主上
+        // 至少见过两种：1223 ERROR_CANCELED（文档口径）、5 ERROR_ACCESS_DENIED
+        // （任务计划程序 /ru ... /it 起的交互会话任务实测），启动器实现还可能回别的。
+        const first = GetLastError();
+        flags &= ~CREATE_BREAKAWAY_FROM_JOB;
+        ok = CreateProcessW(app.ptr, cmd.ptr, null, null, 0, flags, null, if (cwd_z) |c| c.ptr else null, &si, &pi);
+        if (ok != 0) {
+            std.debug.print("[proc] BREAKAWAY 被拒 (err={d})，已退化为继承父 Job\n", .{first});
         }
     }
-    if (ok == 0) return error.SpawnFailed;
+    if (ok == 0) {
+        // 唯一出口留一行真错误码：不然上层分不清是 utf8→utf16、命令行拼接还是
+        // CreateProcessW 回 0，三种来源长得一模一样。
+        std.debug.print("[proc] CreateProcessW 失败 err={d} argv0={s}\n", .{ GetLastError(), argv[0] });
+        return error.SpawnFailed;
+    }
 
     // 顺序不能反：此刻子进程还挂在 SUSPENDED，先收编再放行，中间没有窗口期
     var attached = false;

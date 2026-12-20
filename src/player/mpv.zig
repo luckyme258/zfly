@@ -42,6 +42,38 @@ fn logPath(out: []u8) []const u8 {
 
 pub const Focus = enum { auto, open, never };
 
+/// 播放缓冲策略。**框架不替产品定缓冲多大**：所有字段都可空，`null` 的含义是
+/// "这条参数根本不传"，交给 mpv 自己的默认值（0.42：cache=auto、cache-secs 靠
+/// demuxer-max-bytes 封顶、max-bytes=150 MiB、back=50 MiB、network-timeout=60）。
+///
+/// 为什么不再写死：缓冲窗口取决于目标用户的网络质量、机器内存、放的是本地文件
+/// 还是在线直链，这些是产品决策。框架写死一套保守值，等于让每个接入方拿
+/// `extra_args` 重复一条同名参数去覆盖——私有约定、文档也没有、新接入方猜不到。
+/// 0.1.x 那套（15 秒 / 64M / 32M / 30 秒超时）保留成 `Cache.legacy()`，
+/// 想"行为一字不变"的接入方显式选它即可。
+pub const Cache = struct {
+    /// `--cache`：`.auto` = 不传（mpv 只缓存网络流）。`.yes` 连本地文件也缓存。
+    mode: Mode = .auto,
+    /// `--cache-secs`：预读时间窗口（秒）。
+    secs: ?u32 = null,
+    /// `--demuxer-max-bytes`：前向缓冲上限（MiB）。
+    max_mib: ?u32 = null,
+    /// `--demuxer-max-back-bytes`：回退缓冲上限（MiB），影响能往回拖多远。
+    max_back_mib: ?u32 = null,
+    /// `--network-timeout`：网络超时（秒）。
+    network_timeout_secs: ?u32 = null,
+    /// `--stream-lavf-o=reconnect…`：断流自动重连。这条只会更稳，默认留着；
+    /// 想完全交给 mpv 就设 false。
+    reconnect: bool = true,
+
+    pub const Mode = enum { auto, no, yes };
+
+    /// 0.1.x 曾写死的那一套，仅用于"要行为不变"的迁移场景。
+    pub fn legacy() Cache {
+        return .{ .mode = .yes, .secs = 15, .max_mib = 64, .max_back_mib = 32, .network_timeout_secs = 30 };
+    }
+};
+
 pub const Player = struct {
     job: ?proc.Job = null,
     child: ?proc.Child = null,
@@ -64,6 +96,9 @@ pub const Player = struct {
     /// 框架不替产品定体验：要不要跳到前面是产品决策，写死一条 `never` 会让
     /// 所有"点了播放却没反应"的观感问题都落到框架头上。
     focus: Focus = .auto,
+    /// 缓冲策略。默认全空 = 一条缓存参数都不传，完全交给 mpv 自己的默认值。
+    /// 要"0.1.x 的老行为"用 `cache = Cache.legacy()`。
+    cache: Cache = .{},
 
     /// 现在有没有在播（mpv 进程还活着）
     pub fn isPlaying(self: Player) bool {
@@ -131,14 +166,21 @@ pub const Player = struct {
             "--hwdec=auto-safe",
             "--no-terminal",
             "--msg-level=all=error",
-            "--network-timeout=30",
-            // 缓存照旧：直链抖动大，留着更稳
-            "--cache=yes",
-            "--cache-secs=15",
-            "--demuxer-max-bytes=64M",
-            "--demuxer-max-back-bytes=32M",
-            "--stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_delay_max=5",
         });
+        // 缓冲相关：只有调用方明确要了才拼一条，一条不要就是 mpv 的原生默认。
+        // 顺序无关（mpv 同类标量参数后者覆盖前者），但这里仍按"先总后细"排，便于读日志。
+        switch (self.cache.mode) {
+            .auto => {},
+            .no => try argv.append(alloc, "--cache=no"),
+            .yes => try argv.append(alloc, "--cache=yes"),
+        }
+        if (self.cache.secs) |v| try argv.append(alloc, try std.fmt.allocPrint(alloc, "--cache-secs={d}", .{v}));
+        if (self.cache.max_mib) |v| try argv.append(alloc, try std.fmt.allocPrint(alloc, "--demuxer-max-bytes={d}M", .{v}));
+        if (self.cache.max_back_mib) |v| try argv.append(alloc, try std.fmt.allocPrint(alloc, "--demuxer-max-back-bytes={d}M", .{v}));
+        if (self.cache.network_timeout_secs) |v| try argv.append(alloc, try std.fmt.allocPrint(alloc, "--network-timeout={d}", .{v}));
+        if (self.cache.reconnect) {
+            try argv.append(alloc, "--stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_delay_max=5");
+        }
         // 抢焦点这条只在调用方明确要求时才传，见 `focus` 字段的注释
         if (self.focus == .open) try argv.append(alloc, "--focus-on=open");
         if (self.focus == .never) try argv.append(alloc, "--focus-on=never");
@@ -181,6 +223,45 @@ test "抢焦点：默认一条都不传，产品要了才拼上" {
     open.focus = .open;
     const op = try open.buildArgv(a, "mpv.exe", "l.log", "http://x/v.mp4", null, "标题");
     try std.testing.expect(hasArg(op.items, "--focus-on=open"));
+}
+
+test "缓冲：默认一条缓存参数都不传，交给 mpv 自己的默认值" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const argv = try (Player{}).buildArgv(a, "mpv.exe", "l.log", "http://x/v.mp4", null, "标题");
+    // 框架不再管缓冲多大：这五条一条都不该出现
+    for ([_][]const u8{
+        "--cache=yes", "--cache=no", "--cache-secs=", "--demuxer-max-bytes=",
+        "--demuxer-max-back-bytes=", "--network-timeout=",
+    }) |bad| {
+        for (argv.items) |it| try std.testing.expect(!std.mem.startsWith(u8, it, bad));
+    }
+    // 但重连这条默认保留（只会更稳，不夺走任何选择权）
+    try std.testing.expect(hasArg(argv.items, "--stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_delay_max=5"));
+}
+
+test "缓冲：消费方要多少给多少，legacy() 能复原 0.1.x 的老行为" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    var p: Player = .{};
+    // 真实诉求：300 秒预读窗口 + 256 MiB 上限，两个都由调用方给
+    p.cache = .{ .secs = 300, .max_mib = 256 };
+    const argv = try p.buildArgv(a, "mpv.exe", "l.log", "http://x/v.mp4", null, "标题");
+    try std.testing.expect(hasArg(argv.items, "--cache-secs=300"));
+    try std.testing.expect(hasArg(argv.items, "--demuxer-max-bytes=256M"));
+    try std.testing.expect(!hasArg(argv.items, "--cache=yes")); // mode 仍是 auto = 不传
+
+    var q: Player = .{ .cache = Cache.legacy() };
+    const old = try q.buildArgv(a, "mpv.exe", "l.log", "http://x/v.mp4", null, "标题");
+    try std.testing.expect(hasArg(old.items, "--cache=yes"));
+    try std.testing.expect(hasArg(old.items, "--cache-secs=15"));
+    try std.testing.expect(hasArg(old.items, "--demuxer-max-bytes=64M"));
+    try std.testing.expect(hasArg(old.items, "--demuxer-max-back-bytes=32M"));
+    try std.testing.expect(hasArg(old.items, "--network-timeout=30"));
 }
 
 fn hasArg(items: []const []const u8, want: []const u8) bool {

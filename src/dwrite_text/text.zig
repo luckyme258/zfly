@@ -565,7 +565,7 @@ pub const Text = struct {
 
     /// 换字干加粗强度（同样要作废已烘字形）
     pub fn setStemDarken(self: *Text, k: f32) void {
-        const v = std.math.clamp(k, 0, 1.0);
+        const v = std.math.clamp(k, 0, 0.4);
         if (@abs(v - self.stem_darken) < 0.001) return;
         self.stem_darken = v;
         const freed = self.invalidateGlyphs();
@@ -1349,18 +1349,11 @@ pub const Text = struct {
             };
             defer self.backing.free(out);
             var oy: usize = 0;
-            const dk = self.darkenK(size_px);
             while (oy < gh) : (oy += 1) {
                 var ox: usize = 0;
                 while (ox < gw) : (ox += 1) {
                     // GGO_GRAY8 原值 0..64 → 0..255 再查 gamma 表
-                    var cov: u32 = (@as(u32, raw[oy * stride + ox]) * 255) / 64;
-                    // 笔干增浓：1x 档没有 4x 盒平均，笔画覆盖率天生只有 0.5 上下，
-                    // 这里按"离满值还有多远"按比例补齐，与 4x 档 darken 同一口径。
-                    if (dk > 0) {
-                        const add: u32 = @intFromFloat(@as(f32, @floatFromInt(255 - cov)) * dk);
-                        cov = @min(255, cov + add);
-                    }
+                    const cov: u32 = (@as(u32, raw[oy * stride + ox]) * 255) / 64;
                     out[oy * gw + ox] = self.gamma[@min(255, cov)];
                 }
             }

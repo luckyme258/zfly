@@ -22,6 +22,11 @@ const bmp = @import("libmpv.zig");
 const backend_mod = @import("../d3d11_backend/backend.zig");
 const dx = @import("../d3d11_backend/dx.zig");
 const win32 = @import("../win32/window.zig");
+const player_cfg = @import("mpv.zig");
+
+/// 缓冲策略与外部进程那条路径**共用同一套字段**（`mpv.zig` 的 `Cache`）：
+/// 换一条播放路径不该悄悄换一套缓冲行为。null = 不传，交给 mpv 默认。
+pub const Cache = player_cfg.Cache;
 
 /// `observe_property` 的 reply_userdata，用来在事件里认出是哪个属性。
 const obs_time_pos: u64 = 1;
@@ -34,6 +39,34 @@ fn toZ(buf: []u8, s: []const u8) ?[:0]u8 {
     @memcpy(buf[0..s.len], s);
     buf[s.len] = 0;
     return buf[0..s.len :0];
+}
+
+/// 把 `Cache` 里非空的项翻成 mpv 选项。`null` 一律跳过——这就是"框架不替产品
+/// 定缓冲多大"的落点：不传 = mpv 自己的默认，跟外部进程那条路径完全一致。
+fn applyCacheOptions(lib: bmp.Lib, ctx: *bmp.mpv_handle, cache: Cache) void {
+    switch (cache.mode) {
+        .auto => {},
+        .no => setOptStr(lib, ctx, "cache", "no"),
+        .yes => setOptStr(lib, ctx, "cache", "yes"),
+    }
+    var buf: [32]u8 = undefined;
+    if (cache.secs) |v| setOptInt(lib, ctx, &buf, "cache-secs", v, "{d}");
+    if (cache.max_mib) |v| setOptInt(lib, ctx, &buf, "demuxer-max-bytes", v, "{d}M");
+    if (cache.max_back_mib) |v| setOptInt(lib, ctx, &buf, "demuxer-max-back-bytes", v, "{d}M");
+    if (cache.network_timeout_secs) |v| setOptInt(lib, ctx, &buf, "network-timeout", v, "{d}");
+    if (cache.reconnect) setOptStr(lib, ctx, "stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5");
+}
+
+fn setOptStr(lib: bmp.Lib, ctx: *bmp.mpv_handle, name: [:0]const u8, val: [:0]const u8) void {
+    const r = lib.set_option_string(ctx, name.ptr, val.ptr);
+    if (r < 0) std.debug.print("[libmpv] 选项 {s}={s} 被拒：{s}\n", .{ name, val, lib.errStr(r) });
+}
+
+fn setOptInt(lib: bmp.Lib, ctx: *bmp.mpv_handle, buf: []u8, name: [:0]const u8, v: u32, comptime fmt: []const u8) void {
+    // 0.17 没有 bufPrintZ：先格式化到 buf 里，末尾自己补哨兵
+    const plain = std.fmt.bufPrint(buf[0 .. buf.len - 1], fmt, .{v}) catch return;
+    buf[plain.len] = 0;
+    setOptStr(lib, ctx, name, buf[0..plain.len :0]);
 }
 
 pub const Player = struct {
@@ -71,11 +104,24 @@ pub const Player = struct {
     is_paused: bool = false,
 
     /// 建播放器 + render context。失败自己收尾，不留半截状态。
+    /// 建播放器：缓冲策略一条都不传，交给 mpv 自己的默认值。
+    /// 这条是老的 4 参签名，保留它是为了不让已有调用方（消费仓）跟着改代码。
     pub fn create(
         lib: bmp.Lib,
         back: *backend_mod.Backend,
         alloc: std.mem.Allocator,
         hwnd: win32.HWND,
+    ) !*Player {
+        return createEx(lib, back, alloc, hwnd, .{});
+    }
+
+    /// 建播放器并显式指定缓冲策略。要在 `mpv_initialize` 之前设，所以只能从创建口进。
+    pub fn createEx(
+        lib: bmp.Lib,
+        back: *backend_mod.Backend,
+        alloc: std.mem.Allocator,
+        hwnd: win32.HWND,
+        cache: Cache,
     ) !*Player {
         const ctx = lib.create() orelse return error.MpvCreateFailed;
         errdefer lib.terminate_destroy(ctx);
@@ -98,6 +144,8 @@ pub const Player = struct {
             const r = lib.set_option_string(ctx, kv[0].ptr, kv[1].ptr);
             if (r < 0) std.debug.print("[libmpv] 选项 {s}={s} 被拒：{s}\n", .{ kv[0], kv[1], lib.errStr(r) });
         }
+        // 缓冲策略也必须在 initialize 之前设，否则 mpv 已经按默认值建好 demuxer
+        applyCacheOptions(lib, ctx, cache);
 
         const ri = lib.initialize(ctx);
         if (ri < 0) {
