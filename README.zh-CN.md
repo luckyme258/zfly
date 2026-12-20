@@ -4,14 +4,20 @@
 
 [![CI](https://github.com/luckyme258/zfly/actions/workflows/ci.yml/badge.svg)](https://github.com/luckyme258/zfly/actions/workflows/ci.yml)
 
-**用 Zig 写的 Windows 原生界面。** 一个 997 KB 的 exe，没有运行时，没有 WebView，
+**用 Zig 写的 Windows 原生界面。** 一个 0.98 MiB 的 exe，没有运行时，没有 WebView，
 旁边不用放任何 DLL——zfly 直接调 `user32` / `d3d11` / `dxgi` / `dwrite` /
 `d3dcompiler_47`，每个像素自己画。
 
-- **997 KB** 的 ReleaseSmall 单文件，静态链接，安装时什么都不用带
+- **0.98 MiB**（1,023,488 B）的 ReleaseSmall 单文件，静态链接，安装时什么都不用带
 - **254 条无窗口测试**，每次 push 全绿
 - 脏区重绘、SDF 圆角、中日韩文字、IME 输入、托盘图标、任务栏进度
 - 只为 Windows 设计，MIT，Zig 0.17.1
+
+**适合谁：**只在 Windows 上跑的小工具、启动器、客户端——要一个文件就能发出去，
+能在老机器上跑起来，每个像素自己画。
+
+**不适合谁：**还要同时上 macOS / Linux 的产品、界面是每周改版的 HTML 内容页、
+或者宁愿让系统来画控件省事的团队。
 
 不想先装 Zig？同一个 exe 挂在[最新发布](https://github.com/luckyme258/zfly/releases/latest)
 里，双击运行，看到的就是上面那张示例。界面文案跟随系统语言，
@@ -154,7 +160,7 @@ Zig 做界面还有三个选项，选之前值得比一比。三个都比 zfly �
   zfly 每个控件都自己实现。
 - **做游戏，或需要 3D。** 那是 mach；zfly 没有 3D 通路。
 - **只做 Windows、要一个极小的 exe、中文文字要能逐像素调。** 这正是 zfly
-  被造出来的场景：无运行时、无 DLL、997 KB，DirectWrite 整形与输入法组字
+  被造出来的场景：无运行时、无 DLL、0.98 MiB，DirectWrite 整形与输入法组字
   都在仓内。
 
 如果在乎 star 数、第二个维护者或更长的履历，上面三个是更稳的选择。zfly
