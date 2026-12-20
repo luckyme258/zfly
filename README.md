@@ -11,7 +11,7 @@ directly and draws every pixel itself.
 - **0.98 MiB** (1,023,488 B) ReleaseSmall exe, statically linked, nothing to install beside it
 - **254 headless tests**, green on every push
 - dirty-rect repaint, SDF rounded corners, CJK text, IME, tray icon, taskbar progress
-- Windows-only by design, MIT, Zig 0.17.1
+- Windows-only by design, AGPL-3.0-or-later, Zig 0.17.1
 
 **Who it is for:** Windows-only tools, launchers and desktop clients that must ship
 as one small file, run on old hardware, and draw every pixel themselves.
@@ -635,4 +635,31 @@ quality — this has already cost one wrong root-cause hunt, and it will look ex
 bug if you trust it.
 ## License
 
-MIT. See [LICENSE](LICENSE).
+zfly is free software under the **GNU Affero General Public License, version 3 or
+later**. The full text is in [LICENSE](LICENSE).
+
+    Copyright (C) 2026 luckyme258
+
+    This program is free software: you can redistribute it and/or modify it
+    under the terms of the GNU Affero General Public License as published by the
+    Free Software Foundation, either version 3 of the License, or (at your
+    option) any later version.
+
+    This program is distributed in the hope that it will be useful, but WITHOUT
+    ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+    FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License
+    for more details.
+
+    You should have received a copy of the GNU Affero General Public License
+    along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+**Why Affero, not plain GPL:** AGPL adds one obligation on top of GPL - if you
+let other people use a modified version *over a network*, those users must be
+offered the modified source (AGPL section 13). Shipping a desktop app is
+unaffected; the clause only bites someone who turns it into a hosted service.
+Commercial use is not forbidden by AGPL either - it only forbids keeping the
+changes closed.
+
+Releases up to and including **v0.1.1** were published under MIT. Those copies
+stay MIT — the MIT grant is irrevocable — and `git show v0.1.1:LICENSE` still
+has the text. Everything from the next release on is AGPL-3.0-or-later.

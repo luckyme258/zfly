@@ -122,4 +122,4 @@ app.followSystemTheme();      // 读一次注册表，之后跟着系统变
 
 ## 6. 版本约定
 
-0.x 阶段：小版本可能不给废弃期就改 API，要上线就锁 tag。MIT 许可。
+0.x 阶段：小版本可能不给废弃期就改 API，要上线就锁 tag。AGPL-3.0-or-later 许可。

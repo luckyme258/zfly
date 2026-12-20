@@ -85,5 +85,14 @@ Numbers beat adjectives. "Startup takes 3 seconds" is a report; "startup takes
 
 ## License
 
-By contributing you agree that your contribution is licensed under the MIT
-license in [LICENSE](LICENSE).
+By contributing you agree that your contribution is licensed under the **GNU
+Affero General Public License, version 3 or later** — the same terms as
+[LICENSE](LICENSE). You keep your copyright; no CLA is required.
+
+Contributions stay under AGPL-3.0-or-later. No CLA is signed, so the maintainer
+does not claim a right to relicense your work under other terms: what you
+contribute stays free software for everyone, including the network-source
+obligation of AGPL section 13.
+
+Do not contribute code you did not write, or code whose licence you cannot pass
+on under these terms.

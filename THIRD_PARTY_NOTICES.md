@@ -24,6 +24,22 @@
 - 授权：**MIT**，Copyright (c) Project Nayuki
 - 改动：无，两个文件保持上游原样。
 
+## libmpv（运行时可选项，本仓库不分发）
+
+- 位置：`src/player/libmpv.zig`、`libmpv_player.zig` 只是**调用方**，通过
+  `LoadLibraryW` 运行时加载；`libmpv-2.dll` 不在本仓库，也不在任何 release 附件里，
+  由使用者自备（`ZFLY_LIBMPV_DLL` 指定路径，或放在 exe 旁边）。
+- 上游：<https://github.com/mpv-player/mpv>（库形式即 libmpv）
+- 授权：mpv **默认以 GPLv2+ 发布**；只有用 `-Dgpl=false` 构建才是 **LGPLv2.1+**。
+  Windows 上常见的第三方构建（shinchiro、zhongfly）都是 GPLv2+，跑
+  `mpv.exe --version`，看 `List of enabled features` 里有没有 `gpl` 即可确认。
+- 与本项目的关系：本项目自身是 AGPL-3.0-or-later。mpv 的 GPLv2+ 可以按「或更高版本」
+  取到 v3，而 GPLv3 第 13 条明确允许与 AGPLv3 组合，所以两者兼容；LGPLv2.1+ 构建
+  更宽松，也没有问题。若分发时把这个 DLL 一并打包，仍需附上 mpv 的授权文本并提供
+  对应源码的获取方式。
+- 为什么不放进仓库：`libmpv-2.dll` 的体积远超本项目"单文件约 1 MB"的目标，框架本身
+  保持零依赖，扩展由使用者按需接入。
+
 ## 维护约定
 
 - `src/third_party/` 只放**未经修改**的上游源码；本仓库自己的适配层不放这里。
@@ -41,6 +57,7 @@ Third-party code distributed with this repository:
 | stb_image v2.34 | `src/third_party/stb/stb_image.h` | Public Domain | No |
 | stb adapter | `src/third_party/stb/stb_c.h`, `stb_impl.c` | same as this project | Written here |
 | QR Code generator (C) | `src/third_party/qrcodegen.{c,h}` | MIT, Project Nayuki | No |
+| libmpv (optional, not shipped) | called from `src/player/` at runtime | GPLv2+ default, LGPLv2.1+ with `-Dgpl=false` | No — supplied by the user |
 
 Only unmodified upstream sources live under `src/third_party/`. When upgrading a
 component, replace the files, update this document, then run `zig build check`.

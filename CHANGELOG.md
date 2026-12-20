@@ -4,6 +4,26 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **License: MIT → AGPL-3.0-or-later**, effective from the next release. Every
+  copy already published up to and including v0.1.1 stays MIT — that grant is
+  irrevocable. `git show v0.1.1:LICENSE` has the old text.
+
+### Notes
+
+- `THIRD_PARTY_NOTICES.md` is now part of the package `.paths`, so the notices
+  travel with the source when the package is consumed via the Zig package
+  manager.
+- The libmpv extension is documented as an optional runtime component that this
+  repository never ships; it is no longer an unstated third-party dependency.
+- AGPL section 13 applies from the next release: anyone running a modified
+  version as a network service must offer those users the modified source.
+  Commercial use is still allowed by the licence - what is not allowed is
+  shipping a closed fork.
+
 ## [0.1.1] - 2026-12-19
 
 ### Added

@@ -132,4 +132,4 @@ one area of the API and is written against the public surface only.
 ## 6. Versioning
 
 Pre-1.0: minor versions may change the API without a deprecation window. Pin a
-tag if you are shipping. MIT licensed.
+tag if you are shipping. AGPL-3.0-or-later.
