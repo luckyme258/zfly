@@ -6,6 +6,19 @@ versions use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Scene.measureText(text, size_px, weight, max_w)` - public text measurement, so a
+  consumer can size a node before building it. Same path as `scene.label`, so what
+  you measure is what gets drawn.
+- `vlist` variable-height rows via `offsets: ?[]const f32` (length `count + 1`,
+  DIP). `range()` binary-searches the first visible row, `reveal()` aligns to real
+  edges, and the spacers use the real offsets. A wrong length falls back to fixed
+  height and builds everything. `row_h` is unchanged for uniform rows.
+- `ViewApi.client_w` / `client_h` - current client size in pixels, available while
+  the tree is being built. Use it for a viewport height instead of reading the
+  solve result from the previous frame.
+
 ### Changed
 
 - **License: MIT → AGPL-3.0-or-later**, effective from the next release. Every

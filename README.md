@@ -147,7 +147,7 @@ lays out at `1184×661` even with a native title bar. `create(alloc, io)` is jus
 | Text | GDI grayscale glyphs, 1× grid-fitted (`GGO_GRAY8`, stems snap to whole pixels), one atlas for CJK + Latin, coverage gamma, optional 4× outline mode when you need sub-pixel phases; **measuring never bakes**, painting bakes under a per-frame budget (cold text no longer costs a dropped frame) |
 | Layout | flex (row/column/gap/pad/grow/align) + grid (tracks, span, auto-flow) + flow-absolute inset + auto margins |
 | Interaction | focus chain, Tab / arrows / Home / End / PageUp / PageDown, wheel, drag, hit table (O(1) lookup), IME composition, edit cursor blink |
-| Widgets | button, segmented, checkbox, radio, switch, slider, progress, tabs, list-nav, menu, popover, modal, select, text field, text area, tooltip, scrollbar, virtual list |
+| Widgets | button, segmented, checkbox, radio, switch, slider, progress, tabs, list-nav, menu, popover, modal, select, text field, text area, tooltip, scrollbar, virtual list (fixed height or your own offsets) |
 | Images | PNG/JPEG decode (stb), async decode on worker threads, decode-at-display-size (scale before upload), 128-slot adjustable texture pool with visible state, cover/contain fit |
 | Net & media | WinHTTP client, JSON path helper, external mpv hosting with a Job object (no orphans); **libmpv extension**: video rendered into a D3D11 texture, so it rounds, layers and pauses like any other image |
 | Diagnostics | per-frame timing hooks (`ZFLY_BENCH`), hit-table dump (`ZFLY_HITDUMP`), flight recorder + offline replay (`ZFLY_RECORD`) |
@@ -532,6 +532,59 @@ each an 8×8 PNG decoded and scaled to 4×4):
 **Don't go past the core count**: with 4 threads on 2 cores the main thread loses a whole
 time slice. `suggestedThreads()` returns the core count (clamped to 1..4) — just use it.
 
+## Long lists and text measurement
+
+Chat logs, tables and message threads have thousands of rows with different heights. Three pieces work together: **a way to measure height**, **a variable-height virtual list**, and **a viewport height you can read in the current frame**.
+
+### Measuring: `Scene.measureText`
+
+```zig
+const m = api.scene.?.measureText(msg, 13 * api.scale, 400, max_w); // m.h is in pixels
+```
+
+- Same measurement path as `scene.label`: what you measure is what gets drawn
+- `size_px` and `max_w` are **pixels** - multiply by `api.scale` yourself
+- `max_w = 0` means no wrapping
+- Results are cached, so re-measuring the same string takes under a microsecond. **Changed content always re-measures** (content is part of the cache key); 2000 characters costs about 2.2 ms. See [`docs/TROUBLES.md`](docs/TROUBLES.md)
+
+### Mixed heights: `vlist.offsets`
+
+Keep `row_h` when every row is the same height. When they differ, pass `offsets`:
+
+```zig
+var offsets: [n + 1]f32 = undefined;
+offsets[0] = 0;
+for (items, 0..) |msg, i| {
+    const m = api.scene.?.measureText(msg, 13 * api.scale, 400, w_px - pad * 2 * api.scale);
+    offsets[i + 1] = offsets[i] + m.h / api.scale + gap; // offsets are DIP, measureText returns pixels
+}
+
+const vl = vlist.VirtualList{
+    .id_base = 9000,
+    .count = n,
+    .offsets = &offsets,
+    .style = .{ .view_h = view_h_dip },
+};
+```
+
+- The length must be `count + 1`: `offsets[i]` is the top edge of row i, and `offsets[count]` is the total content height
+- When set, `range()` binary-searches for the first visible row, `reveal()` aligns to real edges, and both spacers use the real offsets
+- Appending a row changes one element - O(1) amortised, so a message list never reshuffles the whole table
+- A wrong length falls back to fixed height and builds everything: slower, but never out of bounds
+
+### Viewport height: `ViewApi.client_h`
+
+Layout is not solved while you build the tree, so **do not** read the solve result from the previous frame. That costs a whole extra frame, and the resize frame shows blank space.
+
+`ViewApi` gives you the current client size in pixels (already new right after `WM_SIZE`):
+
+```zig
+const view_h_px = api.client_h - toolbar_h_px - input_h_px; // your own fixed chrome
+const view_h_dip = view_h_px / api.scale;
+```
+
+A chat list is just client height minus your fixed chrome, so one pass is enough - no double build. If you do hit a container whose height depends on a sibling layout result, describe the case and we can talk about an optional pre-pass.
+
 ## Video playback: two shapes
 
 The framework ships no player and bundles no player binary.
@@ -620,6 +673,7 @@ waiting to be fixed. Read it before you pick the framework.
 | The video extension needs your own `libmpv-2.dll` | ~120 MB, not in the repo and not in release artifacts; only mpv's official Windows builds are tested |
 | D3D11 is the only backend | No Vulkan / D3D12 / OpenGL backend. Old GPUs (e.g. HD 7480D with 2015 drivers) need `ZFLY_MPV_RENDERER=gpu` on the libmpv side |
 | Thumbnail buttons need the preview flyout to exist | Those buttons live inside the flyout that pops up when you hover a taskbar button. `setThumbButtons` returns `hr=0x0` (the shell accepted it), but if the machine or session never shows that flyout (some remote sessions and policy-trimmed taskbars do not), the buttons are installed and invisible — hovering the taskbar button simply does nothing |
+| Variable-height lists need your own measurement | You fill `offsets` by calling `measureText` row by row. The first fill costs n measurements, which can eat part of a frame when there are many long rows; appending a row costs one, independent of the total |
 
 ## Judging text sharpness from a screenshot
 

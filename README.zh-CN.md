@@ -133,7 +133,7 @@ const app = try zfly.App.createWith(alloc, init.io, .{
 | 文字 | GDI 灰度字形 1× 网格适配（`GGO_GRAY8`，笔画落像素格）、CJK 与拉丁共用一张图集、覆盖率 gamma、需要亚像素相位时可切 4× 轮廓档；**量宽不烘位图**，绘制期按每帧预算摊开烘焙（冷内容进视口不再掉一帧） |
 | 布局 | flex（横竖/间距/内距/grow/对齐）+ grid（轨道、跨列、自动流）+ 流内绝对定位 inset + 自动外边距 |
 | 交互 | 焦点链、Tab / 方向键 / Home / End / PageUp / PageDown、滚轮、拖拽、命中表（O(1) 查）、输入法组字、光标闪烁 |
-| 控件 | 按钮、分段、复选、单选、开关、滑块、进度、标签页、列表导航、菜单、气泡、模态、下拉、输入框、多行输入、提示、滚动条、虚拟列表 |
+| 控件 | 按钮、分段、复选、单选、开关、滑块、进度、标签页、列表导航、菜单、气泡、模态、下拉、输入框、多行输入、提示、滚动条、虚拟列表（定高 / 不定高） |
 | 图片 | PNG/JPEG 解码（stb）、工作线程异步解码、解码即缩放（先缩再上传）、纹理池 128 槽可调 + 池状态可见、cover/contain 适配 |
 | 网络与媒体 | WinHTTP 客户端、JSON 路径取值、外部 mpv 托管（Job 对象托管，不留孤儿进程）；**libmpv 扩展**：视频渲进一张 D3D11 纹理，可圆角、可叠控件、可暂停/拖进度 |
 | 诊断 | 每帧耗时钩子（`ZFLY_BENCH`）、命中表转储（`ZFLY_HITDUMP`）、帧录播与离线复现（`ZFLY_RECORD`） |
@@ -471,6 +471,59 @@ pipe.release(handle);                 // 滑走：在途结果丢弃，不占纹
 **别把线程数开到核数以上**：2 核上开 4 条时主线程会被挤掉一整个时间片。
 `suggestedThreads()` 按核数给（夹 1..4），照抄就行。
 
+## 长列表与文本测量
+
+聊天、日志、消息流这类"几千行、每行高不一样"的界面，框架把三件事配齐了：**量高的入口**、**不定高虚拟列表**、**本帧就能拿到的视口高**。
+
+### 量高：`Scene.measureText`
+
+```zig
+const m = api.scene.?.measureText(msg, 13 * api.scale, 400, max_w); // m.h 是像素
+```
+
+- 和 `scene.label` 走同一条测量路径：量出来多少，画出来就是多少
+- `size_px` / `max_w` 都是**像素**，自己乘 `api.scale`
+- `max_w = 0` 表示不折行
+- 命中内部缓存，同一段文本重复量是亚微秒级；**内容一变就必然重测**（缓存键含内容），2000 字重测约 2.2 ms，见 [`docs/排错手册.md`](docs/排错手册.md)
+
+### 不定高：`vlist.offsets`
+
+行高一致时继续用 `row_h`。行高不一致时给 `offsets`：
+
+```zig
+var offsets: [n + 1]f32 = undefined;
+offsets[0] = 0;
+for (items, 0..) |msg, i| {
+    const m = api.scene.?.measureText(msg, 13 * api.scale, 400, w_px - pad * 2 * api.scale);
+    offsets[i + 1] = offsets[i] + m.h / api.scale + gap; // offsets 是 DIP，measureText 返回像素
+}
+
+const vl = vlist.VirtualList{
+    .id_base = 9000,
+    .count = n,
+    .offsets = &offsets,
+    .style = .{ .view_h = view_h_dip },
+};
+```
+
+- 长度必须是 `count + 1`：`offsets[i]` 是第 i 行顶边，`offsets[count]` 是内容总高
+- 非空时 `range()` 二分定位首行，`reveal()` 按真实边界贴顶/贴底，上下占位也按真实差值摆
+- 尾追加只改一个元素，O(1) 摊销——消息只往后长，不用重排整表
+- 长度对不上时退回定高全建：宁可慢，不越界
+
+### 视口高：`ViewApi.client_h`
+
+建树时布局还没解，所以**不要**回读上一帧的 solve 结果——那会平白多一帧，窗口 resize 那一帧还会露白。
+
+`ViewApi` 直接给本帧客户区尺寸（像素，`WM_SIZE` 之后就是新的）：
+
+```zig
+const view_h_px = api.client_h - toolbar_h_px - input_h_px; // 你自己已知的固定 chrome 高
+const view_h_dip = view_h_px / api.scale;
+```
+
+聊天列表高 = 客户区 − 固定 chrome，一次就够，不需要"两趟建树"。真遇到"容器高依赖兄弟节点布局结果"的形态，说具体场景，再考虑给一个可选的预 pass。
+
 ## 视频播放：两种形态
 
 框架本身不带播放器，也不打包任何播放器二进制。
@@ -550,6 +603,7 @@ examples/hello/     最小消费方
 | 视频扩展要自备 `libmpv-2.dll` | 约 120 MB，不进仓库也不进发布包；只测过 mpv 官方 Windows 构建 |
 | 渲染后端只有 D3D11 | 没有 Vulkan / D3D12 / OpenGL 后端；老显卡（如 HD 7480D + 2015 年驱动）需要在 libmpv 侧切 `ZFLY_MPV_RENDERER=gpu` |
 | 缩略图按钮要有"预览浮层"才看得见 | 这排按钮长在"悬停任务栏按钮弹出的预览浮层"里。`setThumbButtons` 会回 `hr=0x0`（系统收下了），但若机器/会话不弹这个浮层（某些远程会话、被策略精简过的任务栏都见过），装了也看不见——现象就是悬停任务栏按钮毫无反应 |
+| 不定高列表要你自己量 | `offsets` 得由业务侧逐行 `measureText` 累加填进去。首屏是 n 次测量，行多、每行又长时会占掉一帧的一部分；尾追加只加一次，与总行数无关 |
 
 ## 用截图判断字形锐度
 
