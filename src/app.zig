@@ -1380,7 +1380,7 @@ pub const App = struct {
         const win = try win32.Window.create(
             backing,
             "ZflyMain",
-            "zfly",
+            cfg.title,
             win_w,
             win_h,
             placement_rect,
@@ -3147,7 +3147,7 @@ pub const App = struct {
                 .cross_align = .center,
             }, wc.tb_color, 0);
             _ = tb.gradient(elevate(wc.tb_color, 0.02), wc.tb_color);
-            _ = try sc.label(tb, .{}, "zfly", m.size_titlebar * s, wc.tb_ink, 400, false);
+            _ = try sc.label(tb, .{}, self.cfg.title, m.size_titlebar * s, wc.tb_ink, 400, false);
             _ = try sc.spacer(tb, 1);
             for (0..3) |i| {
                 const id = sid_tb_btn_base + @as(u32, @intCast(i));

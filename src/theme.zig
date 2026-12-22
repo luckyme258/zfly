@@ -15,6 +15,9 @@ pub const Config = struct {
     metrics: Metrics = .{},
     scroll: ScrollStyle = .{},
     win: WindowCfg = .{},
+    /// 窗口标题：Windows 真标题与自绘标题栏共用。产品侧覆盖它（如 `Z HUB`）。
+    /// 不进 ini：标题是编译期常量，没有让用户手改的必要，也避免解析器处理字符串。
+    title: []const u8 = "zfly",
 };
 
 /// 窗口层（标题栏）外观。
