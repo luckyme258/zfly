@@ -335,7 +335,7 @@ pub fn build(b: *std.Build) void {
             "-File",      "tools/publish.ps1",
         });
         pub_cmd.setCwd(b.path("."));
-        const pub_step = b.step("publish", "镜像同步到 zfly 并推送（跑 tools/publish.ps1，四道闸）");
+        const pub_step = b.step("publish", "镜像同步到 zfly 并推送（跑 tools/publish.ps1，八段检查）");
         pub_step.dependOn(&pub_cmd.step);
     }
 

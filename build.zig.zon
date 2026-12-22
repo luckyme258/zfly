@@ -13,7 +13,7 @@
     .dependencies = .{},
 
     // 只列出仓内文件与目录，参与 hash 计算：源码 + 构建脚本 + 面向使用者的文档。
-    // docs/ 里只有截图，不放进来。
+    // docs/ 逐文件列，不能写 "docs"：整目录会把内部文档也打进包里。
     .paths = .{
         "build.zig",
         "build.zig.zon",
@@ -29,6 +29,8 @@
         "CONTRIBUTING.md",
         "LICENSE",
         "THIRD_PARTY_NOTICES.md",
+        "docs/TROUBLES.md",
+        "docs/排错手册.md",
         "zfly.ini.example",
     },
 }
