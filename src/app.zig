@@ -990,6 +990,14 @@ pub const App = struct {
         scene: ?*scene.Scene,
         /// 当前 DPI 缩放系数（布局单位 → 设备像素）。消费方自己算尺寸时乘它。
         scale: f32,
+        /// 本帧客户区尺寸（**像素**，不含标题栏）。建树阶段就是本帧的值，不用等 solve。
+        ///
+        /// 需要"视口高"才能决定建几行的地方（`vlist.view_h` 这类），拿 `client_h`
+        /// 减掉自己已知的固定 chrome 高度即可 —— **不要回读上一帧的 solve 结果**，
+        /// 那会平白多一帧延迟，窗口 resize 的那一帧还会露白。
+        /// 事件回调里同样是当前客户区尺寸（`WM_SIZE` 之后已更新）。
+        client_w: f32 = 0,
+        client_h: f32 = 0,
         /// 本帧的引用表。**建树阶段有，事件回调里是 null**（那时没有当帧的树）。
         /// 消费方通过下面的 `mark*` 写入，不要自己解 `*ViewRefs` 的字段。
         refs: ?*ViewRefs = null,
@@ -1877,7 +1885,7 @@ pub const App = struct {
 
         const row_h = 34 * s;
         const sum_w = (self.ui.prod_w[0] + self.ui.prod_w[1] + self.ui.prod_w[2]) * s;
-        var api = ViewApi{ .host = self, .scene = sc, .scale = s };
+        var api = ViewApi{ .host = self, .scene = sc, .scale = s, .client_w = @floatFromInt(self.size[0]), .client_h = @floatFromInt(self.size[1]) };
 
         const tbl = try sc.box(main, .{ .axis = .column, .width = sum_w + 14 * s, .gap = 2 * s }, none, 0);
 
@@ -2746,7 +2754,7 @@ pub const App = struct {
 
     fn hookSystem(self: *App, ev: SystemEvent) void {
         if (self.view_hook.on_system) |f| {
-            var api = ViewApi{ .host = self, .scene = null, .scale = self.scale };
+            var api = ViewApi{ .host = self, .scene = null, .scale = self.scale, .client_w = @floatFromInt(self.size[0]), .client_h = @floatFromInt(self.size[1]) };
             f(self.view_hook.ctx, &api, ev);
             self.needs_frame = true;
         }
@@ -2773,7 +2781,7 @@ pub const App = struct {
         }
         // 产品自己的纹理：槽位已经空了，旧 TexId 全部失效
         if (self.view_hook.on_device_lost) |f| {
-            var api = ViewApi{ .host = self, .scene = null, .scale = self.scale };
+            var api = ViewApi{ .host = self, .scene = null, .scale = self.scale, .client_w = @floatFromInt(self.size[0]), .client_h = @floatFromInt(self.size[1]) };
             f(self.view_hook.ctx, &api, b.rebuilds);
         }
         // 重建后的画布是空的，下一帧必须整屏重画
@@ -2931,7 +2939,7 @@ pub const App = struct {
     fn hookEvent(self: *App, ev: Event) bool {
         self.recEvent(ev);
         const f = self.view_hook.on_event orelse return false;
-        var api = ViewApi{ .host = self, .scene = null, .scale = self.scale };
+        var api = ViewApi{ .host = self, .scene = null, .scale = self.scale, .client_w = @floatFromInt(self.size[0]), .client_h = @floatFromInt(self.size[1]) };
         if (!f(self.view_hook.ctx, &api, &ev)) return false;
         self.needs_frame = true;
         return true;
@@ -3080,7 +3088,7 @@ pub const App = struct {
         // 整树接管。消费方把整棵树自己建了，框架这条 demo 视图就不该再垫在底下
         // （否则会出现「产品界面下面还透着一层 demo 面板」的双层）。
         if (self.view_hook.takeover) |f| {
-            var api = ViewApi{ .host = self, .scene = sc, .scale = s, .refs = refs };
+            var api = ViewApi{ .host = self, .scene = sc, .scale = s, .refs = refs, .client_w = @floatFromInt(self.size[0]), .client_h = @floatFromInt(self.size[1]) };
             f(self.view_hook.ctx, &api);
             return;
         }
@@ -4401,7 +4409,7 @@ pub const App = struct {
         self.wdStamp("build_done");
         // 注入点①：框架视图写完、布局之前。加进来的节点参与本帧 layout。
         if (self.view_hook.build) |f| {
-            var api = ViewApi{ .host = self, .scene = &sc, .scale = s, .refs = &refs };
+            var api = ViewApi{ .host = self, .scene = &sc, .scale = s, .refs = &refs, .client_w = @floatFromInt(self.size[0]), .client_h = @floatFromInt(self.size[1]) };
             f(self.view_hook.ctx, &api);
         }
         const t_view = win32.nowNs();
@@ -4414,7 +4422,7 @@ pub const App = struct {
         }
         // 注入点②：普通树已布局、浮层求解之前。适合按算好的矩形摆自己的浮层。
         if (self.view_hook.overlay) |f| {
-            var api = ViewApi{ .host = self, .scene = &sc, .scale = s, .refs = &refs };
+            var api = ViewApi{ .host = self, .scene = &sc, .scale = s, .refs = &refs, .client_w = @floatFromInt(self.size[0]), .client_h = @floatFromInt(self.size[1]) };
             f(self.view_hook.ctx, &api);
         }
         sc.solveOverlays(w);
@@ -4496,7 +4504,7 @@ pub const App = struct {
         // 注入点③：浮层也解算完了，这一刻**所有**节点的 rect 才是最终的。
         // 建在浮层里的东西（比如示例面板自己那根滚动条）只有现在读得到几何。
         if (self.view_hook.after_solve) |f| {
-            var api = ViewApi{ .host = self, .scene = &sc, .scale = s, .refs = &refs };
+            var api = ViewApi{ .host = self, .scene = &sc, .scale = s, .refs = &refs, .client_w = @floatFromInt(self.size[0]), .client_h = @floatFromInt(self.size[1]) };
             f(self.view_hook.ctx, &api);
         }
 
@@ -6276,7 +6284,7 @@ fn keyboardMsg(app: ?*App, hwnd: win32.HWND, msg: u32, w_param: win32.WPARAM, l_
                             // 产品不挂这个回调就是老行为：只失焦、只打日志。
                             if (a.view_hook.on_edit_submit) |f| {
                                 if (a.edit_target) |tid| {
-                                    var submit_api = App.ViewApi{ .host = a, .scene = null, .scale = a.scale };
+                                    var submit_api = App.ViewApi{ .host = a, .scene = null, .scale = a.scale, .client_w = @floatFromInt(a.size[0]), .client_h = @floatFromInt(a.size[1]) };
                                     const took = f(a.view_hook.ctx, &submit_api, tid);
                                     std.debug.print("[edit] 回车提交 id={d}（产品认领={}）\n", .{ tid, took });
                                 }

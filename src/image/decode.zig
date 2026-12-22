@@ -5,8 +5,10 @@
 //! 也就是说解码可以在工作线程做（D3D11 device 非线程安全，但 stb 与线程无关），
 //! 上传必须回主线程——见 `async.zig`。
 //!
-//! 只支持 PNG / JPEG（`stb_impl.c` 里开了 `STBI_ONLY_*` 白名单，其余格式在
-//! `stbi__load_and_postprocess_8bit` 入口就返回 null）。
+//! 只支持 PNG / JPEG / WebP。前两者走 stb（`stb_impl.c` 的 `STBI_ONLY_*` 白名单），
+//! WebP 走 libwebp（`webp.zig` + `third_party/libwebp`）—— 那是**可选模块**，
+//! `zig build -Dwebp=false` 之后这里的 WebP 路径全部在编译期消失，WebP 字节会
+//! 落到 `error.DecodeFailed`（明确失败，不会静默出灰图）。
 //!
 //! 像素是**未经 sRGB 解码的原始 8 位值**：上传时用 `R8G8B8A8_UNORM_SRGB`，
 //! 由硬件在采样时转线性，和顶点色走同一条管线，不会二次编码（已验证的结论）。
@@ -59,9 +61,17 @@ pub const Decoded = struct {
     scaled: bool = false,
     /// `scaled = true` 时这块内存的分配者；null = `std.heap.page_allocator`
     owner: ?std.mem.Allocator = null,
+    /// true = pixels 是 libwebp 外壳 malloc 出来的，只能用 `webp.free` 还
+    c_free: bool = false,
 
     pub fn deinit(self: Decoded) void {
-        if (self.scaled) {
+        if (self.c_free) {
+            if (comptime webp_on) {
+                webp.free(self.pixels.ptr);
+            } else {
+                unreachable; // 关掉 WebP 时不可能产出 c_free 的 Decoded
+            }
+        } else if (self.scaled) {
             const a = self.owner orelse std.heap.page_allocator;
             a.free(self.pixels);
         } else {
@@ -70,15 +80,44 @@ pub const Decoded = struct {
     }
 };
 
+/// WebP 是可选模块：`build.zig -Dwebp=false` 时 `webp.zig` 整份不进编译，
+/// 这里的 `webp` 退化成空结构体——所以**所有**使用点都写成 `if (comptime webp_on)`
+/// 的双分支，未选中的一侧 Zig 不做语义分析，`webp.xxx` 不会被解析。
+const build_options = @import("zfly_options");
+const webp_on = build_options.webp;
+const webp = if (webp_on) @import("webp.zig") else struct {};
+
+/// 是不是 WebP（RIFF....WEBP）。stb 完全不解这个格式，必须转 libwebp。
+/// 关掉 `-Dwebp` 时恒为 false，WebP 会在下面按普通未知格式失败（`error.DecodeFailed`）。
+pub fn isWebp(bytes: []const u8) bool {
+    if (comptime webp_on) {
+        return webp.isWebp(bytes);
+    } else {
+        return false;
+    }
+}
+
 /// 只读头部拿尺寸，不解码像素（大图先量一下再决定要不要解）。
 pub fn peekSize(bytes: []const u8) DecodeError!struct { width: u32, height: u32 } {
     if (bytes.len == 0) return error.EmptyData;
     if (bytes.len > max_input_bytes) return error.InputTooLarge;
+
     var w: c_int = 0;
     var h: c_int = 0;
-    var comp: c_int = 0;
-    if (c.stbi_info_from_memory(@ptrCast(bytes.ptr), @intCast(bytes.len), &w, &h, &comp) == 0)
-        return error.DecodeFailed;
+    if (comptime webp_on) {
+        if (webp.isWebp(bytes)) {
+            const d = webp.info(bytes) orelse return error.DecodeFailed;
+            if (d.width == 0 or d.height == 0) return error.EmptyImage;
+            if (d.width > max_side or d.height > max_side) return error.TooLarge;
+            if (@as(u64, d.width) * d.height > max_pixels) return error.TooLarge;
+            return .{ .width = d.width, .height = d.height };
+        }
+    }
+    {
+        var comp: c_int = 0;
+        if (c.stbi_info_from_memory(@ptrCast(bytes.ptr), @intCast(bytes.len), &w, &h, &comp) == 0)
+            return error.DecodeFailed;
+    }
     const wu: u32 = @intCast(w);
     const hu: u32 = @intCast(h);
     if (wu == 0 or hu == 0) return error.EmptyImage;
@@ -89,6 +128,9 @@ pub fn peekSize(bytes: []const u8) DecodeError!struct { width: u32, height: u32 
 
 /// 解成 RGBA8（alpha 通道：PNG 半透明保留，JPEG 恒为 255）。
 pub fn decodeRGBA8(bytes: []const u8) DecodeError!Decoded {
+    if (comptime webp_on) {
+        if (webp.isWebp(bytes)) return decodeWebp(bytes, 0, 0);
+    }
     _ = try peekSize(bytes);
 
     var w: c_int = 0;
@@ -124,6 +166,13 @@ pub fn decodeRGBA8(bytes: []const u8) DecodeError!Decoded {
 /// 缩放用 alpha 加权 box：边缘抗锯齿的半透明像素如果把 RGB 直接平均，
 /// 会朝透明像素里的黑/白渗色，看起来像一圈脏边。故 RGB 按 alpha 加权，alpha 自身取算术平均。
 pub fn decodeScaledRGBA8(bytes: []const u8, max_w: u32, max_h: u32) DecodeError!Decoded {
+    // WebP 直接让 libwebp 按目标尺寸解（内部走 rescaler，比"解全尺寸再 box"省一个数量级内存）
+    if (comptime webp_on) {
+        if (webp.isWebp(bytes)) {
+            if (max_w == 0 or max_h == 0) return decodeWebp(bytes, 0, 0);
+            return decodeWebp(bytes, max_w, max_h);
+        }
+    }
     const full = try decodeRGBA8(bytes);
     if (max_w == 0 or max_h == 0 or (full.width <= max_w and full.height <= max_h)) return full;
     const out = scaleRGBA8(full.pixels, full.width, full.height, max_w, max_h) catch |e| {
@@ -132,6 +181,35 @@ pub fn decodeScaledRGBA8(bytes: []const u8, max_w: u32, max_h: u32) DecodeError!
     };
     full.deinit();
     return out;
+}
+
+/// libwebp 解码入口（`max_w/max_h` 传 0 表示不缩）。像素归 C 的 malloc，`c_free = true`。
+fn decodeWebp(bytes: []const u8, max_w: u32, max_h: u32) DecodeError!Decoded {
+    if (comptime webp_on) {
+        if (bytes.len > max_input_bytes) return error.InputTooLarge;
+        const f = webp.decode(bytes, max_w, max_h) orelse return error.DecodeFailed;
+
+        if (f.width == 0 or f.height == 0) {
+            webp.free(f.pixels);
+            return error.EmptyImage;
+        }
+        if (f.width > max_side or f.height > max_side or
+            @as(u64, f.width) * @as(u64, f.height) > max_pixels)
+        {
+            webp.free(f.pixels);
+            return error.TooLarge;
+        }
+        const n: usize = @as(usize, f.width) * @as(usize, f.height) * 4;
+        return .{
+            .width = f.width,
+            .height = f.height,
+            .pixels = f.pixels[0..n],
+            .c_free = true,
+        };
+    } else {
+        // 关掉 -Dwebp 时不会有 WebP 输入走到这里；万一走了，明确报失败而不是静默出灰图。
+        return error.DecodeFailed;
+    }
 }
 
 /// 缩放内核：已有 RGBA8 缓冲 → 等比缩到不超过 `max_w × max_h` 的新缓冲。

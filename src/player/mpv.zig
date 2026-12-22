@@ -233,7 +233,7 @@ test "缓冲：默认一条缓存参数都不传，交给 mpv 自己的默认值
     const argv = try (Player{}).buildArgv(a, "mpv.exe", "l.log", "http://x/v.mp4", null, "标题");
     // 框架不再管缓冲多大：这五条一条都不该出现
     for ([_][]const u8{
-        "--cache=yes", "--cache=no", "--cache-secs=", "--demuxer-max-bytes=",
+        "--cache=yes",               "--cache=no",         "--cache-secs=", "--demuxer-max-bytes=",
         "--demuxer-max-back-bytes=", "--network-timeout=",
     }) |bad| {
         for (argv.items) |it| try std.testing.expect(!std.mem.startsWith(u8, it, bad));

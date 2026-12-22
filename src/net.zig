@@ -68,6 +68,13 @@ pub const Request = struct {
     max_bytes: usize = 32 << 20,
     /// 连接建立后的读超时
     timeout_ms: u32 = 30_000,
+    /// 读中断也交半截：`true` 时读到中途失败（读超时、对端 reset）不再报错，
+    /// 把已经读到的字节连同 status 一起返回，并把 `Response.truncated` 置位。
+    ///
+    /// 适用场景：上游把 body 发完却不关连接（CDN / 反向代理后面很常见），
+    /// 字节已经到齐、读却一直挂着直到超时。这种响应少几个尾部字节的 HTML 照样能解析，
+    /// 直接报错等于整页作废。**二进制内容别开**：半截 JPEG/WebP 解不出来，宁可冷却后重试。
+    partial_ok: bool = false,
 };
 
 pub const Response = struct {
@@ -78,6 +85,9 @@ pub const Response = struct {
     /// 调用方 `alloc.free`。为什么放在这里而不是直接进 jar：
     /// net 层不该知道域名/路径规则，解析和入库留给 cookie 层。
     set_cookie: []u8 = &.{},
+    /// `body` 没读完：读中断被 `Request.partial_ok` 吞掉，或撞到 `max_bytes` 上限。
+    /// 为 `true` 时别把 `body` 当成完整内容——要么按半截解析，要么当失败处理。
+    truncated: bool = false,
 };
 
 // ---------- 底层小工具 ----------
@@ -265,15 +275,24 @@ pub const Session = struct {
         }
 
         var out: std.ArrayList(u8) = .empty;
+        var truncated = false;
         var chunk: [64 * 1024]u8 = undefined;
         while (out.items.len < req.max_bytes) {
             var read: u32 = 0;
-            if (WinHttpReadData(hr, &chunk, chunk.len, &read) == 0) return mapErr(GetLastError());
+            if (WinHttpReadData(hr, &chunk, chunk.len, &read) == 0) {
+                // 半截也算数：只在调用方明确允许、且手上已经有字节时才吞掉这个错
+                if (req.partial_ok and out.items.len > 0) {
+                    truncated = true;
+                    break;
+                }
+                return mapErr(GetLastError());
+            }
             if (read == 0) break;
             const take = @min(read, req.max_bytes - out.items.len);
             try out.appendSlice(alloc, chunk[0..take]);
+            if (take < read) truncated = true;
         }
-        return .{ .status = @intCast(@min(status, 65_535)), .body = out.items, .set_cookie = sc.items };
+        return .{ .status = @intCast(@min(status, 65_535)), .body = out.items, .set_cookie = sc.items, .truncated = truncated };
     }
 };
 

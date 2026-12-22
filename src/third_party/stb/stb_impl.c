@@ -26,9 +26,14 @@
 
 #define STB_IMAGE_IMPLEMENTATION
 
-/* 只留 PNG + JPEG（STBI_ONLY_* 是白名单，未列出的格式整段不编）。 */
+/* 只留 PNG + JPEG（STBI_ONLY_* 是白名单，未列出的格式整段不编）。
+ *
+ * WebP 不在这个白名单里，也不该在这里：stb_image 没有 WebP 解码器，
+ * 硬写 STBI_ONLY_WEBP 只是定义一个没人读的宏，白名单外照样返回 null。
+ * WebP 由 libwebp 负责（third_party/libwebp/webp_shim.c），开关是 -Dwebp。 */
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
+/* 别再在这里加 STBI_ONLY_WEBP：stb 没这个解码器，加了也不解。 */
 
 /* 不读磁盘，只用内存解码。 */
 #define STBI_NO_STDIO

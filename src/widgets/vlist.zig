@@ -41,6 +41,20 @@ pub const Range = struct {
     }
 };
 
+/// 前缀和里二分：返回坐标 `y` 落在的行下标（`off` 长度 `count + 1`、单调不减）。
+/// 手写而不用标准库的 upperBound，一是省一次比较闭包，二是避免 Zig 版本间签名变动。
+fn rowAtY(off: []const f32, y: f32) usize {
+    const n = off.len - 1;
+    if (n == 0) return 0;
+    var lo: usize = 0;
+    var hi: usize = n;
+    while (hi - lo > 1) {
+        const mid = lo + (hi - lo) / 2;
+        if (off[mid] <= y) lo = mid else hi = mid;
+    }
+    return @min(lo, n - 1);
+}
+
 pub const Style = struct {
     row_h: f32 = 32,
     /// 视口高。**必须显式给**：建树时还没有 solve，拿不到父容器的实际高度。
@@ -70,6 +84,20 @@ pub const VirtualList = struct {
     /// 第 i 行的 id 是 `id_base + i`
     id_base: u32,
     count: usize,
+    /// **不定高前缀和**（DIP，长度必须是 `count + 1`）。
+    ///
+    /// `offsets[i]` = 第 i 行的顶边坐标，`offsets[count]` = 内容总高。
+    /// 非空时 `row_h` 只作为"不虚拟化时的兜底"，实际行高以差值取；
+    /// `range()` 走二分、`reveal()` 按精确边界滚、`draw()` 用它摆占位。
+    ///
+    /// 由业务侧维护，理由：只有业务知道一条聊天消息多高（要用
+    /// `scene.measureText` 先量）。框架不替业务猜高度，也不把一份高度表复制两遍。
+    /// **单位**：这里和 `row_h` 一样是 DIP；而 `measureText` 返回**像素**，
+    /// 累加时记得除 `s`（`offsets[i + 1] = offsets[i] + m.h / s + gap`）。
+    /// 尾追加是 O(1) 摊销（只有一个元素变），所以聊天场景不需要重排整表。
+    ///
+    /// 长度不对时 `range()` 退回"全建"（宁可慢，不能越界崩）。
+    offsets: ?[]const f32 = null,
     scroll: f32 = 0,
     selected: ?usize = null,
     style: Style = .{},
@@ -88,8 +116,30 @@ pub const VirtualList = struct {
     /// 停靠点的无障碍角色，默认 `ROLE_SYSTEM_LIST`（0x21）
     list_role: u32 = 0x00000021,
 
+    /// offsets 可用（长度对得上 count+1）时才走不定高
+    fn hasOffsets(self: VirtualList) bool {
+        if (self.offsets) |off| return off.len == self.count + 1;
+        return false;
+    }
+
+    /// 第 i 行的顶边（像素）
+    fn rowTop(self: VirtualList, s: f32, i: usize) f32 {
+        if (self.hasOffsets()) return self.offsets.?[i] * s;
+        return self.style.row_h * s * @as(f32, @floatFromInt(i));
+    }
+
+    /// 第 i 行的高（像素）
+    fn rowH(self: VirtualList, s: f32, i: usize) f32 {
+        if (self.hasOffsets()) {
+            const off = self.offsets.?;
+            return (off[i + 1] - off[i]) * s;
+        }
+        return self.style.row_h * s;
+    }
+
     /// 内容总高
     pub fn contentH(self: VirtualList, s: f32) f32 {
+        if (self.hasOffsets()) return self.offsets.?[self.count] * s;
         return @as(f32, @floatFromInt(self.count)) * self.style.row_h * s;
     }
 
@@ -117,6 +167,20 @@ pub const VirtualList = struct {
 
     /// 选中行滚进可见区（键盘 ↑↓ / Home / End 之后调用），规则同 MyGo。
     pub fn reveal(self: VirtualList, s: f32, v: f32, idx: usize) f32 {
+        if (self.hasOffsets() and idx < self.count) {
+            // 不定高：在上方就贴顶，在下方就贴底，都在界内就不动
+            const off = self.offsets.?;
+            const vh = self.viewH(s);
+            const top = off[idx] * s;
+            const bot = off[idx + 1] * s;
+            var nv = v;
+            if (top < nv) {
+                nv = top;
+            } else if (bot > nv + vh) {
+                nv = bot - vh;
+            }
+            return self.clamp(s, nv);
+        }
         const row_h = self.style.row_h * s;
         return self.clamp(s, listnav.reveal(v, row_h, self.viewH(s), idx));
     }
@@ -125,6 +189,27 @@ pub const VirtualList = struct {
     pub fn range(self: VirtualList, s: f32) Range {
         if (self.count == 0) return .{ .first = 0, .last = 0 };
         if (self.style.view_h <= 0) return .{ .first = 0, .last = self.count };
+
+        // 不定高：前缀和二分定位首行，再线性走到越过视口（visible 行数通常 < 50，不用二分尾）
+        if (self.hasOffsets()) {
+            const off = self.offsets.?;
+            const inv: f32 = if (s > 0) 1.0 / s else 1.0;
+            const vh_px = self.viewH(s);
+            const total_px = off[self.count] * s;
+            const sc = std.math.clamp(self.scroll, 0, @max(0, total_px - vh_px));
+            const y = sc * inv;
+            const vh = vh_px * inv;
+            var first = rowAtY(off, y);
+            var last = first + 1;
+            const bottom = y + vh;
+            while (last < self.count and off[last] < bottom) last += 1;
+
+            const ov = self.style.overscan;
+            first = if (first > ov) first - ov else 0;
+            last = @min(self.count, last + ov);
+            if (last <= first) last = @min(self.count, first + 1);
+            return .{ .first = @min(first, self.count), .last = last };
+        }
 
         const row_h = self.style.row_h * s;
         if (row_h <= 0) return .{ .first = 0, .last = @min(self.count, 1) };
@@ -155,7 +240,6 @@ pub const VirtualList = struct {
     /// `rowFn(ctx, sc, row_node, index, hot, selected)` 负责往行里塞内容。
     pub fn draw(self: VirtualList, sc: *scene.Scene, parent: ?*Node, api: anytype, s: f32, ctx: anytype, comptime rowFn: anytype) !*Node {
         const st = self.style;
-        const row_h = st.row_h * s;
         const hov = api.hover();
 
         // 有滚动条时外面套一层行：[列表本体 grow=1][滚动条 固定宽]
@@ -188,11 +272,11 @@ pub const VirtualList = struct {
 
         const rg = self.range(s);
 
-        // 上占位：撑出"已滚过去"的高度
+        // 上占位：撑出"已滚过去"的高度（不定高时取前缀和里的绝对位置）
         if (rg.first > 0) {
             _ = try sc.box(box, .{
                 .width = 0,
-                .height = row_h * @as(f32, @floatFromInt(rg.first)),
+                .height = self.rowTop(s, rg.first),
             }, .{ 0, 0, 0, 0 }, 0);
         }
 
@@ -205,18 +289,18 @@ pub const VirtualList = struct {
 
             const row = try sc.box(box, .{
                 .axis = .row,
-                .height = row_h,
+                .height = self.rowH(s, i),
                 .cross_align = .center,
             }, bg, st.radius_row);
             row.hit_id = id;
             try rowFn(ctx, sc, row, i, hot, sel);
         }
 
-        // 下占位：保证内容总高 = count × row_h（滚动条比例才对）
+        // 下占位：保证内容总高 = contentH（滚动条比例才对）
         if (rg.last < self.count) {
             _ = try sc.box(box, .{
                 .width = 0,
-                .height = row_h * @as(f32, @floatFromInt(self.count - rg.last)),
+                .height = self.contentH(s) - self.rowTop(s, rg.last),
             }, .{ 0, 0, 0, 0 }, 0);
         }
 
@@ -323,4 +407,89 @@ test "vlist.indexAt：id 反查行号，越界返 null" {
     try std.testing.expectEqual(@as(?usize, 9), vl.indexAt(5009));
     try std.testing.expectEqual(@as(?usize, null), vl.indexAt(4999));
     try std.testing.expectEqual(@as(?usize, null), vl.indexAt(5010));
+}
+
+/// 五行不定高：40 / 40 / 400 / 40 / 40，前缀和手算好钉在这
+const demo_offsets = [_]f32{ 0, 40, 80, 480, 520, 560 };
+
+test "vlist.offsets：内容高、可见区间、reveal 全按前缀和走" {
+    const vl = VirtualList{
+        .id_base = 1,
+        .count = 5,
+        .offsets = &demo_offsets,
+        .style = .{ .row_h = 32, .view_h = 200, .overscan = 0 },
+    };
+    // 总高取前缀和末项，不是 count × row_h
+    try std.testing.expectEqual(@as(f32, 560), vl.contentH(1.0));
+    try std.testing.expectEqual(@as(f32, 360), vl.maxScroll(1.0));
+
+    // 顶部：0-40 / 40-80 / 80-480 覆盖前 200 像素
+    const r0 = vl.range(1.0);
+    try std.testing.expectEqual(@as(usize, 0), r0.first);
+    try std.testing.expectEqual(@as(usize, 3), r0.last);
+
+    // 滚到 300：落在第 2 行（80-480）内部，视口 300-500 还吃到第 3 行（480-520）
+    const vl300 = VirtualList{
+        .id_base = 1,
+        .count = 5,
+        .offsets = &demo_offsets,
+        .scroll = 300,
+        .style = .{ .view_h = 200, .overscan = 0 },
+    };
+    const r1 = vl300.range(1.0);
+    try std.testing.expectEqual(@as(usize, 2), r1.first);
+    try std.testing.expectEqual(@as(usize, 4), r1.last);
+
+    // 滚到底（超过 maxScroll 会被夹）：最后三行
+    const vb = VirtualList{
+        .id_base = 1,
+        .count = 5,
+        .offsets = &demo_offsets,
+        .scroll = 99999,
+        .style = .{ .view_h = 200, .overscan = 0 },
+    };
+    const r2 = vb.range(1.0);
+    try std.testing.expectEqual(@as(usize, 2), r2.first);
+    try std.testing.expectEqual(@as(usize, 5), r2.last);
+
+    // reveal：越下界贴底（520 - 200 = 320），界内不动，越上界贴顶
+    try std.testing.expectEqual(@as(f32, 320), vl.reveal(1.0, 0, 3));
+    try std.testing.expectEqual(@as(f32, 0), vl.reveal(1.0, 0, 1));
+    try std.testing.expectEqual(@as(f32, 0), vl.reveal(1.0, 360, 0));
+}
+
+test "vlist.offsets：长度对不上时退回定高全建，不越界" {
+    const bad = [_]f32{ 0, 40 }; // 应该 6 个，只给了 2 个
+    const vl = VirtualList{
+        .id_base = 1,
+        .count = 5,
+        .offsets = &bad,
+        .style = .{ .row_h = 20, .view_h = 200 },
+    };
+    try std.testing.expectEqual(@as(f32, 100), vl.contentH(1.0));
+    const r = vl.range(1.0);
+    try std.testing.expectEqual(@as(usize, 0), r.first);
+    try std.testing.expectEqual(@as(usize, 5), r.last);
+}
+
+test "vlist.offsets：高 DPI 下前缀和按 DIP 存、乘 s 得像素" {
+    // 1.25 缩放：560 DIP → 700 像素；视口 200 DIP → 250 像素
+    const vl = VirtualList{
+        .id_base = 1,
+        .count = 5,
+        .offsets = &demo_offsets,
+        .style = .{ .view_h = 200, .overscan = 0 },
+    };
+    try std.testing.expectEqual(@as(f32, 700), vl.contentH(1.25));
+    try std.testing.expectEqual(@as(f32, 450), vl.maxScroll(1.25));
+    // 镜头在 400 DIP = 500 像素：落在第 2 行（80-480 DIP）里
+    const vl400 = VirtualList{
+        .id_base = 1,
+        .count = 5,
+        .offsets = &demo_offsets,
+        .scroll = 500, // 像素
+        .style = .{ .view_h = 200, .overscan = 0 },
+    };
+    const r = vl400.range(1.25);
+    try std.testing.expectEqual(@as(usize, 2), r.first);
 }

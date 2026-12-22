@@ -143,6 +143,21 @@ pub const Scene = struct {
         return s;
     }
 
+    /// **公开测量入口**：量一段纯文本在给定宽度下占多高（像素）。
+    ///
+    /// 用途是"先算高、再建节点"——不定高列表要在建树前知道每行多高，才能
+    /// 自己维护前缀和交给 `vlist.offsets`。立即模式下没有这个入口，这个顺序转不起来。
+    ///
+    /// - `size_px`、`max_w` 都是**像素**，不是 DIP：调用方自己乘 `api.scale`。
+    /// - `max_w = 0` 表示不折行（按单行量）。
+    /// - 与 `scene.label` 走同一条测量路径（`Text.measureText`），同一段文本、
+    ///   同一字号字宽下结果一致，不会出现"量出来 300、画出来 320"。
+    /// - 命中 `measure_cache`，重复量同一段是亚微秒级；**内容变了就全 miss**
+    ///   （键含内容），流式追加的代价实测见 `docs/排错手册.md`。
+    pub fn measureText(self: *Scene, text: []const u8, size_px: f32, weight: u16, max_w: f32) text_mod.Measure {
+        return self.text.measureText(text, size_px, weight, max_w);
+    }
+
     fn newNode(self: *Scene) !*Node {
         const n = try self.arena.create(Node);
         n.* = .{};

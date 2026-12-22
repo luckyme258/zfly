@@ -48,6 +48,9 @@ pub fn addImageDecode(
     mod: *std.Build.Module,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.Optimize,
+    /// `-Dwebp` 的取值，由 `build()` 取一次再传下来：同一个 option 在 Build 里
+    /// 只能声明一次，各调用点自己取会直接 panic（"option declared twice"）。
+    webp_on: bool,
 ) void {
     mod.addCSourceFile(.{ .file = b.path("src/third_party/stb/stb_impl.c"), .flags = &.{"-w"} });
     mod.addIncludePath(b.path("src/third_party/stb"));
@@ -78,6 +81,67 @@ pub fn addImageDecode(
     // 之后命中 .zig-cache 就是秒级，这笔一次性成本值得付。
     mod.link_libc = true;
     mod.linkSystemLibrary("kernel32", .{});
+
+    // ---- libwebp（可选，默认开）----
+    // 为什么必须外挂一份：stb_image 根本没有 WebP 解码器（`STBI_ONLY_WEBP` 是个不存在的
+    // 宏，写了也是空转）。图床常在 Cloudflare 后面把图转成 RIFF/WEBP，URL 却还写着 .jpg，
+    // 不解 WebP 就是整站灰底。
+    // 代价不便宜：ReleaseSmall 实测 +1.16 MiB。所以做成构建期开关——不显示 WebP 的项目
+    // `-Dwebp=false` 之后这 30 个 .c 一个都不编，链接期也拿不到那个符号。
+    const webp_opts = b.addOptions();
+    webp_opts.addOption(bool, "webp", webp_on);
+    mod.addOptions("zfly_options", webp_opts);
+    if (webp_on) addWebp(b, mod);
+}
+
+/// 解码用的 WebP 实现（libwebp，BSD-3）。只在 `-Dwebp=true`（默认）时挂上来，
+/// 关掉时这个函数根本不被调用，源码不进编译单元。
+/// Zig 侧口子是 `src/image/webp.zig` 里的三个 extern，C 侧是 `webp_shim.c`；
+/// 不走 translate-c —— libwebp 的公开 API 是解码配置结构体加联合体，翻过来很难读。
+pub fn addWebp(b: *std.Build, mod: *std.Build.Module) void {
+    const root = "src/third_party/libwebp";
+    const files = [_][]const u8{
+        // dec（VP8 有损 + VP8L 无损）
+        "src/dec/alpha_dec.c",
+        "src/dec/buffer_dec.c",
+        "src/dec/frame_dec.c",
+        "src/dec/idec_dec.c",
+        "src/dec/io_dec.c",
+        "src/dec/quant_dec.c",
+        "src/dec/tree_dec.c",
+        "src/dec/vp8_dec.c",
+        "src/dec/vp8l_dec.c",
+        "src/dec/webp_dec.c",
+        // dsp（纯 C 实现，SIMD 变体一律不带）
+        "src/dsp/alpha_processing.c",
+        "src/dsp/cost.c",
+        "src/dsp/cpu.c",
+        "src/dsp/dec.c",
+        "src/dsp/dec_clip_tables.c",
+        "src/dsp/filters.c",
+        "src/dsp/lossless.c",
+        "src/dsp/rescaler.c",
+        "src/dsp/upsampling.c",
+        "src/dsp/yuv.c",
+        // utils
+        "src/utils/bit_reader_utils.c",
+        "src/utils/color_cache_utils.c",
+        "src/utils/filters_utils.c",
+        "src/utils/huffman_utils.c",
+        "src/utils/palette.c",
+        "src/utils/quant_levels_dec_utils.c",
+        "src/utils/random_utils.c",
+        "src/utils/rescaler_utils.c",
+        "src/utils/thread_utils.c",
+        "src/utils/utils.c",
+    };
+    for (files) |f| {
+        const path = b.pathJoin(&.{ root, f });
+        mod.addCSourceFile(.{ .file = b.path(path), .flags = &.{ "-w", "-DHAVE_CONFIG_H" } });
+    }
+    mod.addCSourceFile(.{ .file = b.path(root ++ "/webp_shim.c"), .flags = &.{ "-w", "-DHAVE_CONFIG_H" } });
+    mod.addIncludePath(b.path(root));
+    mod.addIncludePath(b.path(root ++ "/src"));
 }
 
 /// 二维码：Nayuki 的 qrcodegen C 版（MIT，纯 C，零依赖）。
@@ -120,6 +184,8 @@ pub fn build(b: *std.Build) void {
         .preferred_optimize_mode = .ReleaseSmall,
     });
     const console = b.option(bool, "console", "保留控制台窗口（调试日志可见）") orelse true;
+    // WebP 解码（libwebp，BSD-3）。只在这里声明一次，门面 / exe / tests / release 共用同一个值。
+    const webp_on = b.option(bool, "webp", "WebP 解码（libwebp，ReleaseSmall 实测 +1.16 MiB）") orelse true;
 
     const exe = b.addExecutable(.{
         .name = "zfly",
@@ -130,7 +196,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     link(exe.root_module);
-    addImageDecode(b, exe.root_module, target, optimize);
+    addImageDecode(b, exe.root_module, target, optimize, webp_on);
     addQrGen(b, exe.root_module, target, optimize);
     if (!console) exe.subsystem = .windows;
 
@@ -150,7 +216,7 @@ pub fn build(b: *std.Build) void {
     });
     // 7 个系统库挂在门面 module 上，消费方 addImport 之后**不用再链库**。
     link(facade);
-    addImageDecode(b, facade, target, optimize);
+    addImageDecode(b, facade, target, optimize, webp_on);
     addQrGen(b, facade, target, optimize);
 
     const run_cmd = b.addRunArtifact(exe);
@@ -193,7 +259,7 @@ pub fn build(b: *std.Build) void {
     tests.root_module.linkSystemLibrary("oleaut32", .{});
     // 系统外观读注册表（RegGetValueW）
     tests.root_module.linkSystemLibrary("advapi32", .{});
-    addImageDecode(b, tests.root_module, target, optimize);
+    addImageDecode(b, tests.root_module, target, optimize, webp_on);
     addQrGen(b, tests.root_module, target, optimize);
     const run_tests = b.addRunArtifact(tests);
     // 测试必须每次都真跑：默认 run step 可缓存，改过源码又"命中缓存"会给出假绿的结论。
@@ -217,7 +283,7 @@ pub fn build(b: *std.Build) void {
     link(rel.root_module);
     // app.zig 的门面导出里带 decode（图片解码是框架能力），release 这块同样要挂 stb，
     // 否则纯链接期缺 stbi_load_from_memory / 缺 stb 模块
-    addImageDecode(b, rel.root_module, target, .ReleaseSmall);
+    addImageDecode(b, rel.root_module, target, .ReleaseSmall, webp_on);
     addQrGen(b, rel.root_module, target, .ReleaseSmall);
     rel.subsystem = .windows; // 发布形态无控制台
     const rel_install = b.addInstallArtifact(rel, .{});
