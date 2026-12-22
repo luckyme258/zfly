@@ -113,6 +113,13 @@ fn toW(alloc: std.mem.Allocator, s: []const u8) error{ OutOfMemory, InvalidText 
     return buf[0..n :0];
 }
 
+/// `toW` 的对称释放：返回的 `[:0]u16` 长度**不含**结尾的 0，
+/// 而真实分配是 `len + 1` 个 u16。直接 `alloc.free(w)` 会按 `len` 个元素算字节数，
+/// Debug 下的 SafeAllocator 会当场报 `free of invalid memory`（ReleaseFast 只是悄悄记账错）。
+fn freeW(alloc: std.mem.Allocator, w: [:0]u16) void {
+    alloc.free(w.ptr[0 .. w.len + 1]);
+}
+
 const Parsed = struct {
     host: []const u8,
     port: u16,
@@ -158,7 +165,7 @@ pub const Session = struct {
     pub fn init(alloc: std.mem.Allocator) !Session {
         const ua_w = try toW(alloc, ua);
         const h = WinHttpOpen(ua_w.ptr, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, null, null, 0) orelse {
-            alloc.free(ua_w);
+            freeW(alloc, ua_w);
             return error.WinHttpFailed;
         };
         // 解析 / 连接 / 发送 用一份宽松默认，读超时按请求覆盖
@@ -168,7 +175,7 @@ pub const Session = struct {
 
     pub fn deinit(self: *Session) void {
         WinHttpCloseHandle(self.h);
-        self.alloc.free(self.ua_w);
+        freeW(self.alloc, self.ua_w);
     }
 
     /// 一次请求，body 全量读进内存（调用方 free）。任何状态码都算成功返回，由调用方判断。
@@ -176,9 +183,9 @@ pub const Session = struct {
         const u = try parseUrl(req.url);
 
         const host_w = try toW(alloc, u.host);
-        defer alloc.free(host_w);
+        defer freeW(alloc, host_w);
         const path_w = try toW(alloc, u.path);
-        defer alloc.free(path_w);
+        defer freeW(alloc, path_w);
 
         const conn = WinHttpConnect(self.h, host_w.ptr, u.port, 0) orelse return mapErr(GetLastError());
         defer WinHttpCloseHandle(conn);
@@ -188,7 +195,7 @@ pub const Session = struct {
             .post => "POST",
         };
         const verb_w = try toW(alloc, verb_name);
-        defer alloc.free(verb_w);
+        defer freeW(alloc, verb_w);
 
         const flags: u32 = if (u.secure) WINHTTP_FLAG_SECURE else 0;
         const hr = WinHttpOpenRequest(conn, verb_w.ptr, path_w.ptr, null, null, null, flags) orelse return mapErr(GetLastError());
@@ -197,12 +204,13 @@ pub const Session = struct {
         _ = WinHttpSetTimeouts(hr, 15_000, 15_000, 15_000, @intCast(req.timeout_ms));
 
         var hdr: std.ArrayList(u8) = .empty;
+        defer hdr.deinit(alloc);
         for (req.headers) |line| {
             try hdr.appendSlice(alloc, line);
             if (!std.mem.endsWith(u8, line, "\r\n")) try hdr.appendSlice(alloc, "\r\n");
         }
         const hdr_w: ?[:0]u16 = if (hdr.items.len > 0) try toW(alloc, hdr.items) else null;
-        defer if (hdr_w) |h| alloc.free(h);
+        defer if (hdr_w) |h| freeW(alloc, h);
 
         const body_len: u32 = if (req.body) |b| @intCast(b.len) else 0;
         const body_ptr: ?*anyopaque = if (req.body) |b| @ptrCast(@constCast(b.ptr)) else null;
@@ -292,7 +300,15 @@ pub const Session = struct {
             try out.appendSlice(alloc, chunk[0..take]);
             if (take < read) truncated = true;
         }
-        return .{ .status = @intCast(@min(status, 65_535)), .body = out.items, .set_cookie = sc.items, .truncated = truncated };
+        // 交给调用方的必须是**精确长度**的切片：ArrayList 的 `items` 容量常大于长度，
+        // 直接 `alloc.free(items)` 在 Debug 的 SafeAllocator 下会报
+        // `free of invalid memory`（ReleaseFast 只是静默记错账）。
+        return .{
+            .status = @intCast(@min(status, 65_535)),
+            .body = try out.toOwnedSlice(alloc),
+            .set_cookie = try sc.toOwnedSlice(alloc),
+            .truncated = truncated,
+        };
     }
 };
 
