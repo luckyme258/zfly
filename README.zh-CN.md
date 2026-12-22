@@ -11,7 +11,7 @@
 - **0.98 MiB**（1,023,488 B）的 ReleaseSmall 单文件，静态链接，安装时什么都不用带
 - **254 条无窗口测试**，每次 push 全绿
 - 脏区重绘、SDF 圆角、中日韩文字、IME 输入、托盘图标、任务栏进度
-- 只为 Windows 设计，AGPL-3.0-or-later，Zig 0.17.1
+- 只为 Windows 设计，MPL-2.0，Zig 0.17.1
 
 **适合谁：**只在 Windows 上跑的小工具、启动器、客户端——要一个文件就能发出去，
 能在老机器上跑起来，每个像素自己画。
@@ -76,13 +76,35 @@ zig build run        # 编译并打开示例面板
 
 ## 在自己项目里用
 
-`build.zig.zon`：
+### 依赖怎么引
+
+并排放源码时用 path：
 
 ```zig
 .dependencies = .{
-    .zfly = .{ .path = "../zfly" },   // 或者锁 tag 后用 git URL
+    .zfly = .{ .path = "../zfly" },
 },
 ```
+
+只想要一个锁定的版本时，指向 tag 的 tarball（`zig fetch` 会自己算好 `.hash` 填进去）：
+
+```powershell
+cd 你的项目
+zig fetch --save https://github.com/luckyme258/zfly/archive/refs/tags/v0.1.1.tar.gz
+```
+
+写进去是这样。这个 hash 是 v0.1.1 的真值，换 tag 就跟着换：
+
+```zig
+.dependencies = .{
+    .zfly = .{
+        .url = "https://github.com/luckyme258/zfly/archive/refs/tags/v0.1.1.tar.gz",
+        .hash = "zfly-0.1.1-TeP9BnaGGwAxk6lIj0OYDVL0PmRJog3JwVSbhRht6FZh",
+    },
+},
+```
+
+### build.zig 怎么接
 
 `build.zig`：
 
@@ -616,21 +638,21 @@ examples/hello/     最小消费方
 
 ## 许可证
 
-zfly 是自由软件，采用 **GNU Affero 通用公共许可证第 3 版或更高版本（AGPL-3.0-or-later）**，
+zfly 是自由软件，采用 **Mozilla 公共许可证第 2 版（MPL-2.0）**，
 全文见 [LICENSE](LICENSE)。
 
     Copyright (C) 2026 luckyme258
 
-    本程序是自由软件：你可以按自由软件基金会发布的 GNU Affero 通用公共许可证条款
-    （第 3 版，或你选择的任何更高版本）重新分发和/或修改它。
+    This Source Code Form is subject to the terms of the Mozilla Public
+    License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-    本程序按"希望它有用"分发，但不提供任何担保，连适销性或特定用途适用性的
-    默示担保也没有。详见 GNU Affero 通用公共许可证。
 
-**为什么是 Affero 而不是普通 GPL：** AGPL 比 GPL 只多一条义务——如果你改过的版本
-**通过网络**给别人用，这些使用者必须能拿到改动后的源码（AGPL 第 13 条）。发行桌面程序
-不受影响，这条只对「把它做成在线服务」的人有意义。AGPL 也不禁止商业使用，它禁止的是
-「改了不公开」。
+
+
+**MPL 是什么档：** 文件级 copyleft。**你拿 zfly 做的软件可以闭源**，想卖就卖；
+但**你改了 zfly 自己的文件，那些文件就得开源**。这条约束只落在框架身上，不传染你的应用。
+它不像 AGPL / GPL 那样要求整个程序开源，也不像 MIT 那样允许有人把框架本身改成私有产品。
+**没有启用 Exhibit B：** 不加「Incompatible With Secondary Licenses」声明，下游保持与 GPL / AGPL 二级许可兼容——要防的是私有化，不是防 GPL。
 
 **v0.1.1 及更早**的版本是 MIT 许可，那些副本仍按 MIT 使用——MIT 的授权不可撤销，
-`git show v0.1.1:LICENSE` 还能取到原文。从下一个版本起全部是 AGPL-3.0-or-later。
+`git show v0.1.1:LICENSE` 还能取到原文。从下一个版本起全部是 MPL-2.0。

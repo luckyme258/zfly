@@ -11,7 +11,7 @@ directly and draws every pixel itself.
 - **0.98 MiB** (1,023,488 B) ReleaseSmall exe, statically linked, nothing to install beside it
 - **254 headless tests**, green on every push
 - dirty-rect repaint, SDF rounded corners, CJK text, IME, tray icon, taskbar progress
-- Windows-only by design, AGPL-3.0-or-later, Zig 0.17.1
+- Windows-only by design, MPL-2.0, Zig 0.17.1
 
 **Who it is for:** Windows-only tools, launchers and desktop clients that must ship
 as one small file, run on old hardware, and draw every pixel themselves.
@@ -86,13 +86,35 @@ want to see how a real view is put together.
 
 ## Using zfly in your project
 
-`build.zig.zon`:
+### Adding the dependency
+
+Side by side on disk, use a path:
 
 ```zig
 .dependencies = .{
-    .zfly = .{ .path = "../zfly" },   // or a git URL once you pin a tag
+    .zfly = .{ .path = "../zfly" },
 },
 ```
+
+To pin a version, point at the tag tarball (`zig fetch` fills in the `.hash` for you):
+
+```powershell
+cd your-project
+zig fetch --save https://github.com/luckyme258/zfly/archive/refs/tags/v0.1.1.tar.gz
+```
+
+That is what lands in your zon. The hash is the real one for v0.1.1; a different tag gives a different hash:
+
+```zig
+.dependencies = .{
+    .zfly = .{
+        .url = "https://github.com/luckyme258/zfly/archive/refs/tags/v0.1.1.tar.gz",
+        .hash = "zfly-0.1.1-TeP9BnaGGwAxk6lIj0OYDVL0PmRJog3JwVSbhRht6FZh",
+    },
+},
+```
+
+### Wiring build.zig
 
 `build.zig`:
 
@@ -689,31 +711,31 @@ quality — this has already cost one wrong root-cause hunt, and it will look ex
 bug if you trust it.
 ## License
 
-zfly is free software under the **GNU Affero General Public License, version 3 or
-later**. The full text is in [LICENSE](LICENSE).
+zfly is free software under the **Mozilla Public License 2.0 (MPL-2.0)**.
+The full text is in [LICENSE](LICENSE).
 
     Copyright (C) 2026 luckyme258
 
-    This program is free software: you can redistribute it and/or modify it
-    under the terms of the GNU Affero General Public License as published by the
-    Free Software Foundation, either version 3 of the License, or (at your
-    option) any later version.
+    This Source Code Form is subject to the terms of the Mozilla Public
+    License, v. 2.0. If a copy of the MPL was not distributed with this
+    file, You can obtain one at https://mozilla.org/MPL/2.0/.
+**What MPL-2.0 means in practice:** file-level copyleft. Your own app can stay closed.
 
-    This program is distributed in the hope that it will be useful, but WITHOUT
-    ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
-    FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License
-    for more details.
+You can sell it and keep the source. **If you change zfly's own files, those
+files have to be published.** The rule stays on the framework; it does not
+spread to your application. Unlike AGPL/GPL it does not force your whole
+program open, and unlike MIT it does not let anyone privatise the framework.
 
-    You should have received a copy of the GNU Affero General Public License
-    along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-**Why Affero, not plain GPL:** AGPL adds one obligation on top of GPL - if you
-let other people use a modified version *over a network*, those users must be
-offered the modified source (AGPL section 13). Shipping a desktop app is
-unaffected; the clause only bites someone who turns it into a hosted service.
-Commercial use is not forbidden by AGPL either - it only forbids keeping the
-changes closed.
+
+
+**Why MPL and not AGPL:** AGPL's extra clause barely applies to a desktop framework
+- section 13 only covers offering a modified version as a network service - yet
+the three letters are enough for corporate legal to veto the whole thing. The
+cost was real, the protection was not. MPL keeps the one line that matters: the
+framework cannot be privatised, while app builders pay nothing and worry about
+nothing. **Exhibit B is not used**, so downstream GPL/AGPL projects stay compatible.
 
 Releases up to and including **v0.1.1** were published under MIT. Those copies
 stay MIT — the MIT grant is irrevocable — and `git show v0.1.1:LICENSE` still
-has the text. Everything from the next release on is AGPL-3.0-or-later.
+has the text. Everything from the next release on is MPL-2.0.

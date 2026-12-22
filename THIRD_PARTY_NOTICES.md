@@ -33,10 +33,10 @@
 - 授权：mpv **默认以 GPLv2+ 发布**；只有用 `-Dgpl=false` 构建才是 **LGPLv2.1+**。
   Windows 上常见的第三方构建（shinchiro、zhongfly）都是 GPLv2+，跑
   `mpv.exe --version`，看 `List of enabled features` 里有没有 `gpl` 即可确认。
-- 与本项目的关系：本项目自身是 AGPL-3.0-or-later。mpv 的 GPLv2+ 可以按「或更高版本」
-  取到 v3，而 GPLv3 第 13 条明确允许与 AGPLv3 组合，所以两者兼容；LGPLv2.1+ 构建
-  更宽松，也没有问题。若分发时把这个 DLL 一并打包，仍需附上 mpv 的授权文本并提供
-  对应源码的获取方式。
+- 与本项目的关系：本项目自身是 MPL-2.0（文件级 copyleft）。mpv 在运行时经
+  `LoadLibraryW` 独立加载，属于聚合而非链接，两边授权各管各的；MPL-2.0 另外允许
+  以 GPL / LGPL / AGPL 作为二级许可再分发，因此与 mpv 的 GPLv2+ 或 LGPLv2.1+ 都
+  能共存。若分发时把 DLL 一并打包，仍需附上 mpv 的授权文本并提供源码获取方式。
 - 为什么不放进仓库：`libmpv-2.dll` 的体积远超本项目"单文件约 1 MB"的目标，框架本身
   保持零依赖，扩展由使用者按需接入。
 

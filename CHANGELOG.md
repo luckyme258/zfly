@@ -21,9 +21,9 @@ versions use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- **License: MIT → AGPL-3.0-or-later**, effective from the next release. Every
-  copy already published up to and including v0.1.1 stays MIT — that grant is
-  irrevocable. `git show v0.1.1:LICENSE` has the old text.
+- **License: → MPL-2.0**, effective from the next release. Every copy already
+  published up to and including v0.1.1 stays MIT — that grant is irrevocable
+  and `git show v0.1.1:LICENSE` has the old text. MPL-2.0 is file-level copyleft: an app built on zfly may stay closed, changes to zfly's own files must be published, and Exhibit B is not used so downstream GPL/AGPL projects stay compatible.
 
 ### Notes
 
@@ -32,10 +32,10 @@ versions use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   manager.
 - The libmpv extension is documented as an optional runtime component that this
   repository never ships; it is no longer an unstated third-party dependency.
-- AGPL section 13 applies from the next release: anyone running a modified
-  version as a network service must offer those users the modified source.
-  Commercial use is still allowed by the licence - what is not allowed is
-  shipping a closed fork.
+- MPL-2.0 replaces the AGPL grant that was staged for this release. The rule
+  lands on zfly's own files only: a closed app built on the framework is fine,
+  a closed fork of the framework is not. Commercial use was never restricted
+  by either licence - what copyleft forbids is keeping changes closed.
 
 ## [0.1.1] - 2026-12-19
 

@@ -85,14 +85,14 @@ Numbers beat adjectives. "Startup takes 3 seconds" is a report; "startup takes
 
 ## License
 
-By contributing you agree that your contribution is licensed under the **GNU
-Affero General Public License, version 3 or later** — the same terms as
-[LICENSE](LICENSE). You keep your copyright; no CLA is required.
+By contributing you agree that your contribution is licensed under the
+**Mozilla Public License 2.0 (MPL-2.0)** — the same terms as [LICENSE](LICENSE).
+You keep your copyright; no CLA is required.
 
-Contributions stay under AGPL-3.0-or-later. No CLA is signed, so the maintainer
-does not claim a right to relicense your work under other terms: what you
-contribute stays free software for everyone, including the network-source
-obligation of AGPL section 13.
+Contributions stay under MPL-2.0. No CLA is signed, so the maintainer does not
+claim a right to relicense your work under other terms: what you contribute
+stays free software for everyone. MPL-2.0 asks the same of anyone who
+modifies zfly's own files: publish those changes.
 
 Do not contribute code you did not write, or code whose licence you cannot pass
 on under these terms.

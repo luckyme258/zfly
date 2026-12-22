@@ -19,7 +19,7 @@ Two situations, read the matching half:
 | **Zig 0.17.1 exactly** | `zig version` first; other versions fail with unrelated-looking `std` errors |
 | D3D11 backend only | there is no software renderer; a GPU-less VM cannot run the tests |
 | The public API is what `src/zfly.zig` re-exports | if a symbol is not reachable from `@import("zfly")`, it is internal: do not call it from an app |
-| AGPL-3.0-or-later, pre-1.0 | minor versions may break the API; pin a tag in a real project |
+| MPL-2.0, pre-1.0 | minor versions may break the API; pin a tag in a real project |
 
 If you are unsure whether an API exists, **search `src/` for the definition**. Do
 not invent a function name and do not assume a familiar UI-framework API exists
