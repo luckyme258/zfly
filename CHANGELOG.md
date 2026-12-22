@@ -6,6 +6,10 @@ versions use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.1.2] - 2026-12-22
+
 ### Added
 
 - `Scene.measureText(text, size_px, weight, max_w)` - public text measurement, so a
@@ -18,24 +22,42 @@ versions use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `ViewApi.client_w` / `client_h` - current client size in pixels, available while
   the tree is being built. Use it for a viewport height instead of reading the
   solve result from the previous frame.
+- WebP decoding through libwebp, behind `-Dwebp` (default on). Image hosts behind a
+  CDN routinely answer with RIFF/WEBP bytes under a `.jpg` URL, and `stb_image` has
+  no WebP decoder at all, so those images used to render as a grey rectangle with
+  no error anywhere. Only the decoder, DSP and utility sources are compiled - no
+  encoder, no SIMD variants.
+- `Request.partial_ok` with `Response.truncated` - a body that arrives complete
+  while the connection is never closed no longer has to be thrown away. With the
+  flag set, a mid-read error after bytes have landed returns what was read and
+  marks the response truncated; hitting `max_bytes` marks it as well. Off by
+  default, because a truncated JPEG or WebP cannot be decoded, so image callers
+  must keep treating a short body as a failure.
 
 ### Changed
 
-- **License: → MPL-2.0**, effective from the next release. Every copy already
-  published up to and including v0.1.1 stays MIT — that grant is irrevocable
-  and `git show v0.1.1:LICENSE` has the old text. MPL-2.0 is file-level copyleft: an app built on zfly may stay closed, changes to zfly's own files must be published, and Exhibit B is not used so downstream GPL/AGPL projects stay compatible.
+- **License: AGPL-3.0-or-later → MPL-2.0**, effective with this release. Every
+  copy already published up to and including v0.1.1 stays MIT — that grant is
+  irrevocable and `git show v0.1.1:LICENSE` has the old text. MPL-2.0 is file-level
+  copyleft: an app built on zfly may stay closed, changes to zfly's own files must
+  be published, and Exhibit B is not used so downstream GPL/AGPL projects stay
+  compatible.
 
 ### Notes
 
 - `THIRD_PARTY_NOTICES.md` is now part of the package `.paths`, so the notices
   travel with the source when the package is consumed via the Zig package
-  manager.
+  manager. It also gains a libwebp entry (BSD-3-Clause, decoder ABI 0x0209).
 - The libmpv extension is documented as an optional runtime component that this
   repository never ships; it is no longer an unstated third-party dependency.
 - MPL-2.0 replaces the AGPL grant that was staged for this release. The rule
   lands on zfly's own files only: a closed app built on the framework is fine,
   a closed fork of the framework is not. Commercial use was never restricted
   by either licence - what copyleft forbids is keeping changes closed.
+- Default Windows x86_64 ReleaseSmall build: 4,678,144 B without WebP, 5,900,288 B
+  with it (+1.17 MiB, +26%). `-Dwebp=false` reproduces the previous binary byte for
+  byte, so the module leaves nothing behind when it is switched off.
+- Test count 254 → 259. No public API change beyond the two additions above.
 
 ## [0.1.1] - 2026-12-19
 

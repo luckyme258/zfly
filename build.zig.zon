@@ -2,7 +2,7 @@
     // Zig 0.17 的包名与指纹：.name 决定模块身份，fingerprint 生成后固定不动。
     // build.zig 里的 addModule("zfly") 必须与 .name 一致，否则 configure 阶段 panic。
     .name = .zfly,
-    .version = "0.1.1",
+    .version = "0.1.2",
 
     // 指纹与 .name 绑定：改名会让指纹失效，编译器报错并给出期望值。
     // 这个值就是 .name 改成 .zfly 后编译器给出的期望值，之后不再改动。
