@@ -90,16 +90,16 @@ zig build run        # 编译并打开示例面板
 
 ```powershell
 cd 你的项目
-zig fetch --save https://github.com/luckyme258/zfly/archive/refs/tags/v0.1.1.tar.gz
+zig fetch --save https://github.com/luckyme258/zfly/archive/refs/tags/v0.1.2.tar.gz
 ```
 
-写进去是这样。这个 hash 是 v0.1.1 的真值，换 tag 就跟着换：
+写进去是这样。这个 hash 是 v0.1.2 的真值，换 tag 就跟着换：
 
 ```zig
 .dependencies = .{
     .zfly = .{
-        .url = "https://github.com/luckyme258/zfly/archive/refs/tags/v0.1.1.tar.gz",
-        .hash = "zfly-0.1.1-TeP9BnaGGwAxk6lIj0OYDVL0PmRJog3JwVSbhRht6FZh",
+        .url = "https://github.com/luckyme258/zfly/archive/refs/tags/v0.1.2.tar.gz",
+        .hash = "zfly-0.1.2-TeP9BkGRKgAXDONj1ZEDf38m1GqhT1BlI3FpR09NwBxW",
     },
 },
 ```
@@ -655,4 +655,4 @@ zfly 是自由软件，采用 **Mozilla 公共许可证第 2 版（MPL-2.0）**�
 **没有启用 Exhibit B：** 不加「Incompatible With Secondary Licenses」声明，下游保持与 GPL / AGPL 二级许可兼容——要防的是私有化，不是防 GPL。
 
 **v0.1.1 及更早**的版本是 MIT 许可，那些副本仍按 MIT 使用——MIT 的授权不可撤销，
-`git show v0.1.1:LICENSE` 还能取到原文。从下一个版本起全部是 MPL-2.0。
+`git show v0.1.1:LICENSE` 还能取到原文。从 v0.1.2 起全部是 MPL-2.0。
