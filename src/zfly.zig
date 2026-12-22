@@ -73,6 +73,9 @@ pub const widgets = @import("widgets/root.zig");
 /// 框架能力：HTTP 客户端（WinHTTP 封装）。建连、取字节、错误码转人话都在里面。
 /// 同步语义 —— 调用线程会阻塞，后台化请照 `image/async.zig` 的模式自己开线程。
 pub const net = @import("net.zig");
+
+/// DPAPI：token 加密落盘（绑当前用户，后台线程可安全调用）
+pub const dpapi = @import("dpapi.zig");
 /// 框架能力：JSON 取值工具（点路径取值、数组下标、数字/字符串兼容）。
 pub const json = @import("util/json.zig");
 /// 框架能力：图片填充计算（cover / contain 的 UV 与裁切尺寸）。

@@ -380,6 +380,11 @@ pub fn utf8ToW(allocator: std.mem.Allocator, s: []const u8) ![:0]u16 {
     return buf[0..n :0];
 }
 
+/// `utf8ToW` 的对称释放：返回切片长度不含结尾 0，真实分配是 `len + 1` 个 u16。
+pub fn freeW(allocator: std.mem.Allocator, w: [:0]u16) void {
+    allocator.free(w.ptr[0 .. w.len + 1]);
+}
+
 pub const Window = struct {
     hwnd: HWND,
 
@@ -393,7 +398,9 @@ pub const Window = struct {
         proc: WndProc,
     ) !Window {
         const cls = try utf8ToW(allocator, class_name);
+        defer freeW(allocator, cls);
         const cap = try utf8ToW(allocator, title);
+        defer freeW(allocator, cap);
         const inst = GetModuleHandleW(null);
 
         const wc: WNDCLASSEXW = .{

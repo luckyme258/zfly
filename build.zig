@@ -22,6 +22,8 @@ pub const win32_libs = [_][]const u8{
     "ole32",
     // 系统外观（AppsUseLightTheme）读注册表
     "advapi32",
+    // DPAPI：token 加密落盘（CryptProtectData/CryptUnprotectData）
+    "crypt32",
 };
 
 /// 把 7 个系统库链到某个 module 上。
@@ -259,6 +261,7 @@ pub fn build(b: *std.Build) void {
     tests.root_module.linkSystemLibrary("oleaut32", .{});
     // 系统外观读注册表（RegGetValueW）
     tests.root_module.linkSystemLibrary("advapi32", .{});
+    tests.root_module.linkSystemLibrary("crypt32", .{});
     addImageDecode(b, tests.root_module, target, optimize, webp_on);
     addQrGen(b, tests.root_module, target, optimize);
     const run_tests = b.addRunArtifact(tests);
