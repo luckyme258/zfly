@@ -88,9 +88,38 @@ pub const Response = struct {
     /// `body` 没读完：读中断被 `Request.partial_ok` 吞掉，或撞到 `max_bytes` 上限。
     /// 为 `true` 时别把 `body` 当成完整内容——要么按半截解析，要么当失败处理。
     truncated: bool = false,
+    /// `X-RateLimit-Limit`（0 = 响应没带，比如非 GitHub 站点）
+    rate_limit: i64 = 0,
+    /// `X-RateLimit-Remaining`：额度还剩几次
+    rate_remaining: i64 = 0,
+    /// `X-RateLimit-Reset`（Unix 秒）
+    rate_reset: i64 = 0,
+    /// `Link` 头里有没有 `rel="next"`：有就说明还能翻页。
+    /// 只给布尔而不是整条 Link：翻页要的页码由调用方自己数，解析整条 URL 反而更容易错。
+    has_next_page: bool = false,
 };
 
 // ---------- 底层小工具 ----------
+
+/// 响应头里几个"每个 REST 客户端都要用"的值，零分配地攒着
+const RateHint = struct {
+    limit: i64 = 0,
+    remaining: i64 = 0,
+    reset: i64 = 0,
+    has_next: bool = false,
+};
+
+/// `name: value` 这一行里取出 value（大小写不敏感）；不是这个头就 null
+fn headerValue(line: []const u8, name: []const u8) ?[]const u8 {
+    if (line.len <= name.len) return null;
+    if (line[name.len] != ':') return null;
+    if (!std.ascii.eqlIgnoreCase(line[0..name.len], name)) return null;
+    return std.mem.trim(u8, line[name.len + 1 ..], " ");
+}
+
+fn parseIntOr0(s: []const u8) i64 {
+    return std.fmt.parseInt(i64, s, 10) catch 0;
+}
 
 fn mapErr(code: u32) Error {
     return switch (code) {
@@ -239,6 +268,7 @@ pub const Session = struct {
         // `\r\n`，于是 `set-cookie:` 永远匹配不上——明明响应 code=0 成功，
         // 却一条 cookie 都取不到。这里统一降成 ASCII（header 名/值都是 ASCII，
         // 非 ASCII 一律替换成 '?'，不影响 cookie 解析）。
+        var rl: RateHint = .{};
         var sc: std.ArrayList(u8) = .empty;
         {
             var buf: [16 * 1024]u8 = undefined;
@@ -272,6 +302,16 @@ pub const Session = struct {
             const text = text_buf[0..n];
             var lines = std.mem.splitSequence(u8, text, "\r\n");
             while (lines.next()) |line| {
+                // 顺手抓三样每个 REST 客户端都要用的头（零分配，塞进固定字段）
+                if (line.len > 0) {
+                    if (headerValue(line, "x-ratelimit-limit")) |v| rl.limit = parseIntOr0(v);
+                    if (headerValue(line, "x-ratelimit-remaining")) |v| rl.remaining = parseIntOr0(v);
+                    if (headerValue(line, "x-ratelimit-reset")) |v| rl.reset = parseIntOr0(v);
+                    if (headerValue(line, "link")) |v| {
+                        if (std.mem.indexOf(u8, v, "rel=\"next\"") != null) rl.has_next = true;
+                    }
+                }
+
                 const prefix = "set-cookie:";
                 if (line.len <= prefix.len) continue;
                 if (!std.ascii.eqlIgnoreCase(line[0..prefix.len], prefix)) continue;
@@ -307,6 +347,10 @@ pub const Session = struct {
             .status = @intCast(@min(status, 65_535)),
             .body = try out.toOwnedSlice(alloc),
             .set_cookie = try sc.toOwnedSlice(alloc),
+        .rate_limit = rl.limit,
+        .rate_remaining = rl.remaining,
+        .rate_reset = rl.reset,
+        .has_next_page = rl.has_next,
             .truncated = truncated,
         };
     }

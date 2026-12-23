@@ -52,6 +52,11 @@ pub const Result = struct {
     /// 响应体，归调用方（`deinit` 释放）
     body: []u8 = &.{},
     truncated: bool = false,
+    /// 响应头里的额度三元组与"还有下一页"（都从 `net.Response` 抄过来，零分配）
+    rate_limit: i64 = 0,
+    rate_remaining: i64 = 0,
+    rate_reset: i64 = 0,
+    has_next_page: bool = false,
     /// 传输层错误（DNS / 超时 / 证书 / BadUrl…）
     err: ?anyerror = null,
 
@@ -223,6 +228,10 @@ pub const Worker = struct {
 
         res.status = r.status;
         res.truncated = r.truncated;
+        res.rate_limit = r.rate_limit;
+        res.rate_remaining = r.rate_remaining;
+        res.rate_reset = r.rate_reset;
+        res.has_next_page = r.has_next_page;
         res.body = r.body;
         if (r.set_cookie.len > 0) self.alloc.free(r.set_cookie);
         return res;
