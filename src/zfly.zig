@@ -76,6 +76,9 @@ pub const net = @import("net.zig");
 
 /// DPAPI：token 加密落盘（绑当前用户，后台线程可安全调用）
 pub const dpapi = @import("dpapi.zig");
+
+/// 后台 HTTP 工作线程：UI 线程投递任务、每帧取结果，不在主线程等网络
+pub const netWorker = @import("net_worker.zig");
 /// 框架能力：JSON 取值工具（点路径取值、数组下标、数字/字符串兼容）。
 pub const json = @import("util/json.zig");
 /// 框架能力：图片填充计算（cover / contain 的 UV 与裁切尺寸）。

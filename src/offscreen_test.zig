@@ -39,6 +39,9 @@ test {
     _ = @import("app.zig");
     // 门面：被引用就会编译 + 收集它自己的 test，门面导错东西在这里就红
     _ = @import("zfly.zig");
+// 这两个模块只被门面 re-export，懒分析下它们的 test 块不会被收集，必须显式 import 一次
+_ = @import("dpapi.zig");
+_ = @import("net_worker.zig");
     // 兼容层：环境变量别名复制的前缀比较与不覆盖语义
     _ = @import("compat_legacy.zig");
     // API 实例化自检：逼编译器分析 ViewApi 每个公开方法体（宿主擦除，框架自己不调）
