@@ -100,16 +100,16 @@ To pin a version, point at the tag tarball (`zig fetch` fills in the `.hash` for
 
 ```powershell
 cd your-project
-zig fetch --save https://github.com/luckyme258/zfly/archive/refs/tags/v0.1.2.tar.gz
+zig fetch --save https://github.com/luckyme258/zfly/archive/refs/tags/v0.1.3.tar.gz
 ```
 
-That is what lands in your zon. The hash is the real one for v0.1.2; a different tag gives a different hash:
+That is what lands in your zon. The hash is the real one for v0.1.3; a different tag gives a different hash:
 
 ```zig
 .dependencies = .{
     .zfly = .{
-        .url = "https://github.com/luckyme258/zfly/archive/refs/tags/v0.1.2.tar.gz",
-        .hash = "zfly-0.1.2-TeP9BkGRKgAXDONj1ZEDf38m1GqhT1BlI3FpR09NwBxW",
+        .url = "https://github.com/luckyme258/zfly/archive/refs/tags/v0.1.3.tar.gz",
+        .hash = "zfly-0.1.3-TeP9BgNOKwDhZ0qgqm2SVveWfeV_omcOMH98dpztaf6p",
     },
 },
 ```
