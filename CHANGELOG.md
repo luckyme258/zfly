@@ -8,6 +8,74 @@ versions use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Nothing yet.
 
+## [0.1.3] - 2026-12-25
+
+### Added
+
+- `zfly.dpapi` - `protect(alloc, plain)` / `unprotect(alloc, blob)` over DPAPI
+  (`CryptProtectData` / `CryptUnprotectData`), bound to the current user and safe to
+  call from a worker thread. For tokens that have to survive a restart without
+  sitting on disk in clear text. The build now links `crypt32`.
+- `zfly.netWorker` - background HTTP worker: `Worker.init` / `start` / `submit` /
+  `take` / `inflight` / `deinit`. The UI thread posts a job (url, headers and body
+  are copied) and calls `take` once per frame, which never blocks. `Result` carries
+  status, body, `set_cookie`, the rate-limit triple, the transport error and a
+  caller-owned `tag` so several in-flight jobs can be told apart.
+- `net.Method` now covers `put` / `patch` / `delete` / `head` / `options`, plus
+  `custom: []const u8` for anything else (WebDAV, UPnP). `verbString()` is the single
+  verb mapping and rejects a `custom` verb that is not uppercase ASCII of length 1-32
+  with `error.InvalidVerb`, because WinHTTP fails silently on a malformed verb.
+- `net.Session.initWith(alloc, .{ .auto_cookie = false })` turns WinHTTP's automatic
+  cookie jar off for that session - for callers that write the `Cookie` header
+  themselves (the jar appends a second copy and some servers answer 401), and for
+  callers that serve several hosts from one session (the jar is per handle, so
+  cookies would mix). `init` keeps the previous behaviour.
+- `net.Response.rate_limit` / `rate_remaining` / `rate_reset` (from `X-RateLimit-*`)
+  and `has_next_page` (from `Link: rel="next"`), parsed without allocating.
+- `theme.Config.title` - the window title, shared by the real caption and the
+  self-drawn title bar. Defaults to `zfly`; deliberately not read from the ini.
+- `libmpvPlayer.Scale` (`up` / `down` / `correct_downscaling`),
+  `Options.extra_opts`, `Options.createOpts`, and `Player.setProperty` /
+  `getProperty` / `getPropertyF64` for runtime property access.
+- `Player.setTargetSize(px_w, px_h, dpi)` / `clearTargetSize` / `aspect()`, with
+  `src_w` / `src_h` / `tw` / `th`: source size and texture size are now separate.
+- `win32.window.freeW` - the free half of `utf8ToW` (slice length excludes the
+  terminator, the allocation is `len + 1`).
+
+### Changed
+
+- The libmpv video texture is created at the size the UI actually draws at, not at
+  the source size. `setTargetSize` quantises to 8 px with a 5% dead band, never
+  scales above the source, and the default scaler is `spline36` with
+  `correct-downscaling = yes`. A 1080p source drawn into a ~1100x619 box is no
+  longer downscaled twice (mpv into the texture, then the UI again) and reads sharp.
+- `net`: `toW` results are freed symmetrically, body and `set_cookie` come back at
+  their exact length, and the request header list no longer leaks.
+- `window.create` frees the class name and caption it converted.
+- The title drawn by the self-drawn title bar and the one passed to Windows both come
+  from `cfg.title` instead of a hard-coded `zfly`.
+- `view_hook.takeover` is now documented as "the framework does not draw the title
+  bar in takeover mode, yet the top `titlebar_h` still returns `HTCAPTION`".
+  Building a takeover view with `win.self_draw = true` prints a one-shot warning:
+  that combination leaves a dead strip, drawn nowhere and swallowing clicks.
+- The comment that described the dark-theme text gamma as `2.0` now says `0.7`, which
+  is what `applyTextGamma` actually applies (`2.0` cuts the stem of 13 px text).
+- Docs: the takeover and title-bar rule is in README and in both troubleshooting
+  files.
+
+### Removed
+
+- No module, file or function was removed. The only public declaration that changed
+  shape is `Method`, from `enum { get, post }` to `union(enum)`; `.get` and `.post`
+  still type-check and the `Request.method` field is unchanged.
+
+### Notes
+
+- Default Windows x86_64 ReleaseSmall build: 1,146,368 B (v0.1.2 shipped
+  1,145,344 B, so +1 KB).
+- Test count 259 -> 266 (`dpapi`, `netWorker`, `Method.verbString`, takeover warning).
+- README claimed 0.98 MiB and 254 tests, figures that had been stale for several
+  releases; both are corrected here.
 ## [0.1.2] - 2026-12-22
 
 ### Added
