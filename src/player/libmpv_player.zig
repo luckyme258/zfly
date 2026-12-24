@@ -14,8 +14,10 @@
 //!   mpv 的 update callback 里缓存的是播放器自己的地址。结构体一旦被按值拷走，
 //!   回调就指向一块已经失效的栈/旧地址 —— 直接崩。放堆上，地址永远不变。
 //!
-//! 尺寸：mpv 的 FBO 纹理必须和视频同尺寸才不浪费，所以 `dwidth/dheight` 一变就重建纹理。
-//!   重建走 `releaseTexture`（延迟 2 帧回收），不会和刚提交的 batch 抢 SRV。
+//! 尺寸：FBO 默认按片源（`dwidth/dheight`）建；UI 用 `setTargetSize` 把「视频矩形在屏幕上
+//!   占多少物理像素」告诉播放器之后，改按目标尺寸建，由 mpv 的 `dscale` 缩到屏幕尺寸
+//!   （只降不升，放大交给 UI 双线性）。片源尺寸一变也重建纹理，重建走 `releaseTexture`
+//!   （延迟 2 帧回收），不会和刚提交的 batch 抢 SRV。
 //!
 //! 音频输出（**框架不接管**）：这里不设 `ao`，音频走 libmpv 自己的输出（Windows 上就是
 //!   mpv 自己开 wasapi）。这是有意的选择——不夺走消费方的设备选择权。
@@ -110,6 +112,12 @@ fn setOptInt(lib: bmp.Lib, ctx: *bmp.mpv_handle, buf: []u8, name: [:0]const u8, 
 }
 
 pub const Player = struct {
+    /// #25 表态 A：`lib` / `ctx` 是**正规逃生口**，消费方可以直接拿去调 mpv 原生函数。
+    /// 框架不承诺这层的兼容性：绕过 `setProperty` 的调用属于消费方自负风险，
+    /// 框架若改内部约定（如渲染上下文换渲染 API），只会按 issue 通知，不保证保留旧形态。
+    /// 典型用法：`setProperty` 覆盖不到的原生入口，例如
+    /// `vd-lavc-threads=1` —— 双核机软解多线程会拖死整机，必须在 `play` 之后立刻钉死线程数。
+    ///
     /// 按值持有（里面只是模块句柄 + 一组函数指针），省掉"谁的 Lib 活得更久"的麻烦。
     lib: bmp.Lib,
     back: *backend_mod.Backend,
@@ -122,14 +130,21 @@ pub const Player = struct {
     tex: ?*dx.Texture2D = null,
     /// 给 UI 用的 TexId；0 = 还没有可用纹理
     tex_id: backend_mod.TexId = 0,
-    /// **纹理**尺寸。现在恒等于片源尺寸；#24 第二步做完后会等于目标显示尺寸。
+    /// **纹理（FBO）**尺寸：没设显示目标时 == 片源尺寸，设了就 == 目标框（只降不升）。
+    /// 拿它算宽高比会在设了目标之后把画面自己拉变形——算比例只能用 `aspect()`。
     tw: u32 = 0,
     th: u32 = 0,
     /// **片源**尺寸（mpv 的 `dwidth/dheight`，解码出来的视频尺寸）。
     /// 算宽高比只能用这一对：`tw/th` 将来会跟着窗口走，拿它算比例会自己把自己拉变形。
     /// 还没解码出尺寸时是 0，UI 读到 0 自己退回 16:9 兜底，不要拿纹理尺寸冒充。
+    /// 消费方自己按这一对算比例就够（`aspect()` 只是同一件事的便利包装），不要去找别的字段（#25）。
     src_w: u32 = 0,
     src_h: u32 = 0,
+
+    /// 目标显示尺寸（视频矩形在客户区里占的物理像素）。0 = 不缩放，FBO 跟片源一样大。
+    /// 由 `setTargetSize` 写，`ensureSize` 读；只在 UI 确实把画铺到屏幕上时才该有值。
+    target_w: u32 = 0,
+    target_h: u32 = 0,
 
     /// 出帧回调往这个窗口 PostMessage，把阻塞在 WaitMessage 的消息泵叫醒
     hwnd: win32.HWND = null,
@@ -345,6 +360,59 @@ pub const Player = struct {
         return v;
     }
 
+    /// UI 每帧告诉播放器「这块视频矩形将来占多少**物理像素**」。
+    ///
+    /// 参数：`w`/`h` 是 **DIP**（客户区逻辑像素），`dpi` 传 `api.scale`；两者相乘才是物理像素。
+    ///
+    /// 为什么要走这条路（#24 第二步）：FBO 固定按片源原生尺寸建时，UI 只能拿这张纹理做一次
+    /// 缩放上屏；`mip_levels = 1` + 单级双线性等于每 2×2 源像素只采一个点，1080p 也发糊。
+    /// 设了目标之后这次缩放改由 mpv 的 `dscale` 做（默认 `spline36` + `correct-downscaling`），
+    /// UI 侧拿到的基本就是 1:1，少缩一次、这一次还带低通。
+    ///
+    /// **传的必须是 UI 真正绘制出来的那块物理像素**（#24 里消费方踩过）：传小了（例如只传内容框、
+    /// 或先减了 padding 又减边框）会退化成「mpv 缩一次 → UI 再缩一次」，比不传还糊。
+    ///
+    /// 三条护栏：
+    ///   1. **只降不升**：目标比片源大时仍按片源建，放大交给 UI 双线性——比让这台
+    ///      HD 7480D 在 GPU 上再跑一遍 spline36 划算。
+    ///   2. **按片源宽高比落在目标框内**：UI 传的矩形比例哪怕有偏差，也不会把黑边烘进纹理。
+    ///   3. **量化到 8 的倍数 + 5% 死区**：拖窗口时坐标会抖 1~2px，不设死区就每帧重建纹理
+    ///      （releaseTexture + CreateTexture2D + mpv 重配 vo），画面直接闪黑。
+    pub fn setTargetSize(self: *Player, w: f32, h: f32, dpi: f32) void {
+        if (!(w > 0) or !(h > 0) or !(dpi > 0)) return; // NaN 也走这条
+        if (w < 16 or h < 16) return; // 还没布局出来，别建 8×8 的纹理
+        const px_w: u32 = @intFromFloat(@max(16.0, w * dpi));
+        const px_h: u32 = @intFromFloat(@max(16.0, h * dpi));
+        const qw: u32 = (px_w + 4) / 8 * 8;
+        const qh: u32 = (px_h + 4) / 8 * 8;
+        if (qw == self.target_w and qh == self.target_h) return;
+        if (self.target_w > 0 and self.target_h > 0) {
+            const dw = if (qw > self.target_w) qw - self.target_w else self.target_w - qw;
+            const dh = if (qh > self.target_h) qh - self.target_h else self.target_h - qh;
+            if (dw * 20 < self.target_w and dh * 20 < self.target_h) return;
+        }
+        self.target_w = qw;
+        self.target_h = qh;
+        self.ensureSize();
+    }
+
+    /// 不再按目标尺寸建纹理，退回「FBO 跟片源一样大」（离屏导出、探针用）。
+    pub fn clearTargetSize(self: *Player) void {
+        if (self.target_w == 0 and self.target_h == 0) return;
+        self.target_w = 0;
+        self.target_h = 0;
+        self.ensureSize();
+    }
+
+    /// 片源宽高比（mpv 的 `dwidth/dheight`），UI 画 letterbox、算视频矩形只能用这个。
+    /// 还没解码出尺寸时给 16:9；拿到新尺寸后 UI 重排一次就对了。
+    pub fn aspect(self: *const Player) f32 {
+        if (self.src_w > 0 and self.src_h > 0) {
+            return @as(f32, @floatFromInt(self.src_w)) / @as(f32, @floatFromInt(self.src_h));
+        }
+        return 16.0 / 9.0;
+    }
+
     /// 只读缓存，不查 mpv（查一次要拿 core lock，播放忙时能堵几十毫秒）。
     pub fn paused(self: *const Player) bool {
         return self.is_paused;
@@ -443,6 +511,28 @@ pub const Player = struct {
         }
     }
 
+    /// 把目标框按片源宽高比收进框内，并只降不升。片源尺寸未知时原样返回目标框。
+    /// 返回的宽高必然是「不超出目标框、不超出片源、保持片源比例」的那个矩形。
+    fn fitTarget(self: *const Player) [2]u32 {
+        const bw = self.target_w;
+        const bh = self.target_h;
+        if (self.src_w == 0 or self.src_h == 0) return .{ bw, bh };
+        const src_aspect = @as(f64, @floatFromInt(self.src_w)) / @as(f64, @floatFromInt(self.src_h));
+        const box_aspect = @as(f64, @floatFromInt(bw)) / @as(f64, @floatFromInt(bh));
+        var w: u32 = bw;
+        var h: u32 = bh;
+        if (box_aspect > src_aspect) {
+            // 框比片源宽：按高度定，宽度收窄，左右不留黑边
+            w = @intFromFloat(@as(f64, @floatFromInt(bh)) * src_aspect);
+        } else {
+            h = @intFromFloat(@as(f64, @floatFromInt(bw)) / src_aspect);
+        }
+        // 只降不升：放大交给 UI 双线性，别让老核显再跑一遍 spline36
+        w = @min(w, self.src_w);
+        h = @min(h, self.src_h);
+        return .{ @max(w, 16), @max(h, 16) };
+    }
+
     /// 按 `dwidth/dheight` 建或换纹理。尺寸没变就什么都不做。
     fn ensureSize(self: *Player) void {
         var w: i64 = 0;
@@ -460,9 +550,18 @@ pub const Player = struct {
                 std.debug.print("[libmpv] 片源 {d}x{d}（纹理 {d}x{d}）\n", .{ sw, sh, self.tw, self.th });
             }
         }
-        // 还没解码出尺寸：先给 16:9 兜底，等 FILE_LOADED 再来一次就换对了
-        var tw: u32 = if (w > 0) @intCast(w) else 1280;
-        var th: u32 = if (h > 0) @intCast(h) else 720;
+        // 目标尺寸优先；没有目标（或 UI 还没说要多大）就退回片源原生尺寸
+        var tw: u32 = 0;
+        var th: u32 = 0;
+        if (self.target_w > 0 and self.target_h > 0) {
+            const box = self.fitTarget();
+            tw = box[0];
+            th = box[1];
+        } else {
+            // 还没解码出尺寸：先给 16:9 兜底，等 FILE_LOADED 再来一次就换对了
+            tw = if (w > 0) @intCast(w) else 1280;
+            th = if (h > 0) @intCast(h) else 720;
+        }
         // 上限挡一下离谱的 8K 源（老卡纹理上限 16384，这里再收一档省显存）
         tw = @min(tw, 3840);
         th = @min(th, 2160);
@@ -487,7 +586,7 @@ pub const Player = struct {
         self.tex_id = id;
         self.tw = tw;
         self.th = th;
-        std.debug.print("[libmpv] 视频纹理 {d}x{d} → TexId={d}\n", .{ tw, th, id });
+        std.debug.print("[libmpv] 视频纹理 {d}x{d} → TexId={d}（片源 {d}x{d}，目标 {d}x{d}）\n", .{ tw, th, id, self.src_w, self.src_h, self.target_w, self.target_h });
     }
 
     /// 显卡设备重建之后调用：把我们手上的视频纹理忘掉。

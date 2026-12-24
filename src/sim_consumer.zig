@@ -55,10 +55,19 @@ pub fn main(init: std.process.Init) !void {
     _ = zfly.imageFit;
     _ = zfly.Text;
 
-    // libmpv 扩展路径的对外面：运行时属性读写 + 创建口额外选项（#21）
+    // net 的对外面：verb 开放 + 会话 cookie 开关（#26/#27）
+    std.mem.doNotOptimizeAway(&zfly.net.Method.verbString);
+    std.mem.doNotOptimizeAway(&zfly.net.Session.init);
+    std.mem.doNotOptimizeAway(&zfly.net.Session.initWith);
+    _ = zfly.net.Session.Options;
+
+    // libmpv 扩展路径的对外面：属性读写 + 创建口额外选项（#21）、目标尺寸与宽高比（#24）
     std.mem.doNotOptimizeAway(&zfly.libmpvPlayer.Player.setProperty);
     std.mem.doNotOptimizeAway(&zfly.libmpvPlayer.Player.getProperty);
     std.mem.doNotOptimizeAway(&zfly.libmpvPlayer.Player.getPropertyF64);
+    std.mem.doNotOptimizeAway(&zfly.libmpvPlayer.Player.setTargetSize);
+    std.mem.doNotOptimizeAway(&zfly.libmpvPlayer.Player.clearTargetSize);
+    std.mem.doNotOptimizeAway(&zfly.libmpvPlayer.Player.aspect);
     _ = zfly.libmpvPlayer.Options;
 
     std.debug.print("[sim] link ok: version={s}\n", .{zfly.version});

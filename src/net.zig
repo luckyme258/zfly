@@ -27,6 +27,7 @@ extern "winhttp" fn WinHttpSendRequest(hRequest: HINTERNET, lpszHeaders: ?[*]con
 extern "winhttp" fn WinHttpReceiveResponse(hRequest: HINTERNET, lpReserved: ?*anyopaque) callconv(.winapi) i32;
 extern "winhttp" fn WinHttpQueryHeaders(hRequest: HINTERNET, dwInfoLevel: u32, pwszName: ?[*:0]const u16, lpBuffer: ?*anyopaque, lpdwBufferLength: *u32, lpdwIndex: ?*u32) callconv(.winapi) i32;
 extern "winhttp" fn WinHttpReadData(hRequest: HINTERNET, lpBuffer: ?*anyopaque, dwNumberOfBytesToRead: u32, lpdwNumberOfBytesRead: *u32) callconv(.winapi) i32;
+extern "winhttp" fn WinHttpSetOption(hInternet: HINTERNET, dwOption: u32, lpBuffer: ?*anyopaque, dwBufferLength: u32) callconv(.winapi) i32;
 extern "winhttp" fn WinHttpCloseHandle(hInternet: HINTERNET) callconv(.winapi) void;
 extern "kernel32" fn GetLastError() callconv(.winapi) u32;
 
@@ -35,6 +36,8 @@ const WINHTTP_FLAG_SECURE: u32 = 0x00800000;
 const WINHTTP_QUERY_STATUS_CODE: u32 = 19;
 const WINHTTP_QUERY_RAW_HEADERS_CRLF: u32 = 22;
 const WINHTTP_QUERY_FLAG_NUMBER: u32 = 0x20000000;
+const WINHTTP_OPTION_DISABLE_FEATURE: u32 = 109;
+const WINHTTP_DISABLE_COOKIES: u32 = 0x00000001;
 
 /// 带浏览器习惯的 UA：某些 CDN 对空 UA 直接 403。
 pub const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -53,10 +56,49 @@ pub const Error = error{
     HttpStatus,
     /// URL / 头部里有非 UTF-8 文本（转 UTF-16 失败）
     InvalidText,
+    /// `Method.custom` 里的 verb 不是全大写 ASCII（或长度超过 32）
+    InvalidVerb,
     OutOfMemory,
 };
 
-pub const Method = enum { get, post };
+/// 请求方法。常用 verb 有枚举值保证编译期检查，罕见 verb 走 `custom`。
+///
+/// 为什么不是封闭枚举：verb 本身是开放集合（WebDAV 的 `PROPFIND`/`MKCOL`、
+/// 各家 API 的自定义动作）。`WinHttpOpenRequest` 收任意 verb，限制只在这一层，
+/// 所以封闭枚举只会把"再造一份 HTTP 客户端"的成本摊给每个消费方。
+pub const Method = union(enum) {
+    get,
+    post,
+    put,
+    patch,
+    delete,
+    head,
+    options,
+    /// 罕见 verb：必须是**全大写 ASCII**（允许 `-`），长度 1–32。
+    /// 小写/非 ASCII/超长会被 `verbString` 拒掉——WinHTTP 对这类 verb 是静默失败，早报错好过线上猜。
+    custom: []const u8,
+
+    /// 映射成线上 verb 字符串。`custom` 非法时返回 `error.InvalidVerb`。
+    pub fn verbString(self: Method) error{InvalidVerb}![]const u8 {
+        return switch (self) {
+            .get => "GET",
+            .post => "POST",
+            .put => "PUT",
+            .patch => "PATCH",
+            .delete => "DELETE",
+            .head => "HEAD",
+            .options => "OPTIONS",
+            .custom => |s| blk: {
+                if (s.len == 0 or s.len > 32) return error.InvalidVerb;
+                for (s) |c| {
+                    if (c == '-') continue;
+                    if (c < 'A' or c > 'Z') return error.InvalidVerb;
+                }
+                break :blk s;
+            },
+        };
+    }
+};
 
 pub const Request = struct {
     method: Method = .get,
@@ -191,12 +233,33 @@ pub const Session = struct {
     h: HINTERNET,
     ua_w: [:0]u16,
 
+    /// `initWith` 的开关。默认值与 `init` 的历史行为逐项相同，不传就是老样子。
+    pub const Options = struct {
+        /// 让 WinHTTP 自己维护 cookie jar（默认开）。
+        ///
+        /// 关掉的两个真实理由：
+        ///   1) 消费方自己会写 `Cookie:` 头，jar 再把同一批 cookie 加一遍 → 服务端收到重复
+        ///      cookie，有的直接 401。关掉 jar 才能"常驻一个 Session + 手写头"。
+        ///   2) 这个 Session 是跨 host 共用一个句柄的，jar 也就跨 host 共用——多站点客户端
+        ///      的 cookie 会串。要严格隔离就得关 jar 自己做。
+        auto_cookie: bool = true,
+    };
+
     pub fn init(alloc: std.mem.Allocator) !Session {
+        return initWith(alloc, .{});
+    }
+
+    pub fn initWith(alloc: std.mem.Allocator, opts: Options) !Session {
         const ua_w = try toW(alloc, ua);
         const h = WinHttpOpen(ua_w.ptr, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, null, null, 0) orelse {
             freeW(alloc, ua_w);
             return error.WinHttpFailed;
         };
+        if (!opts.auto_cookie) {
+            // 失败不致命：最坏就是 jar 还开着，行为退回老样子，别把建会话搞崩
+            var feat: u32 = WINHTTP_DISABLE_COOKIES;
+            _ = WinHttpSetOption(h, WINHTTP_OPTION_DISABLE_FEATURE, &feat, @sizeOf(u32));
+        }
         // 解析 / 连接 / 发送 用一份宽松默认，读超时按请求覆盖
         _ = WinHttpSetTimeouts(h, 15_000, 15_000, 15_000, 30_000);
         return .{ .alloc = alloc, .h = h, .ua_w = ua_w };
@@ -219,10 +282,7 @@ pub const Session = struct {
         const conn = WinHttpConnect(self.h, host_w.ptr, u.port, 0) orelse return mapErr(GetLastError());
         defer WinHttpCloseHandle(conn);
 
-        const verb_name: []const u8 = switch (req.method) {
-            .get => "GET",
-            .post => "POST",
-        };
+        const verb_name = req.method.verbString() catch return error.InvalidVerb;
         const verb_w = try toW(alloc, verb_name);
         defer freeW(alloc, verb_w);
 
@@ -379,4 +439,19 @@ pub fn fetchBytes(io: std.Io, alloc: std.mem.Allocator, url: []const u8) Error![
         return error.HttpStatus;
     }
     return r.body;
+}
+
+test "Method.verbString：常用 verb 直通，custom 只收大写 ASCII" {
+    const t = std.testing;
+    try t.expectEqualStrings("GET", try (Method{ .get = {} }).verbString());
+    try t.expectEqualStrings("POST", try (Method{ .post = {} }).verbString());
+    try t.expectEqualStrings("PATCH", try (Method{ .patch = {} }).verbString());
+    try t.expectEqualStrings("DELETE", try (Method{ .delete = {} }).verbString());
+    // 罕见 verb 有路可走：WebDAV 与 UPnP 都靠这条，不用再来改框架
+    try t.expectEqualStrings("PROPFIND", try (Method{ .custom = "PROPFIND" }).verbString());
+    try t.expectEqualStrings("M-SEARCH", try (Method{ .custom = "M-SEARCH" }).verbString());
+    // 非法输入必须早报错：WinHTTP 对怪 verb 是静默失败，留给线上猜最难查
+    try t.expectError(error.InvalidVerb, (Method{ .custom = "delete" }).verbString());
+    try t.expectError(error.InvalidVerb, (Method{ .custom = "" }).verbString());
+    try t.expectError(error.InvalidVerb, (Method{ .custom = "VERYLONGVERBVERYLONGVERBVERYLONGV" }).verbString());
 }
