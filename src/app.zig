@@ -943,9 +943,19 @@ pub const App = struct {
         /// 整树接管。非 null 时框架**不再建自己的 demo 视图，也不再建 demo 浮层**，
         /// 视图树整棵由消费方建（就是往 `api.scene` 里加节点）。
         ///
-        /// 框架层照旧全干活：自绘标题栏三按钮、命中表（`Node.interactive` 设的 id 照样能点）、
-        /// 滚动条几何记账（消费方要填 `Refs.rail`/`thumb`，框架才知道滑块多长）、IME、
-        /// 三缓冲脏区账本、帧统计、`setTimer` 定时器。
+        /// **框架仍然全干活，只有一样不干：不画标题栏。** `buildView` 走到 takeover 就
+        /// 直接 return，下面那段画自绘标题栏底色 + 三按钮的代码不会执行；而命中侧照旧——
+        /// `hitNonClient` 仍把 `pt.y < titlebar_h` 判成 `HTCAPTION`，三按钮热区仍判 `HTCLIENT`，
+        /// `windowCmd` 照旧下发。于是**不画就多出一条隐形死区**：客户区顶部 `titlebar_h` 的
+        /// 点击被当成拖标题，屏幕上却什么都没画在那儿。
+        ///
+        /// 两条正确用法，选一条：
+        /// - 自己画标题栏：`api.scene` 里从 y=0 铺满，三按钮自己摆、自己调 `windowCmd`；
+        /// - 或者不要这条死区：`win.self_draw = false`，退回系统 caption。
+        ///
+        /// 其余的照旧：命中表（`Node.interactive` 设的 id 照样能点）、滚动条几何记账
+        /// （消费方要填 `Refs.rail`/`thumb`，框架才知道滑块多长）、IME、三缓冲脏区账本、
+        /// 帧统计、`setTimer` 定时器。
         ///
         /// 和 `.build` 的区别：`.build` 是「往框架视图上追加」，`.takeover` 是「替框架画整个视图」。
         /// 两个都设时 takeover 先跑，`.build` 仍会在它之后被调（想在自己树后面补东西就用它）。
@@ -3084,10 +3094,27 @@ pub const App = struct {
     }
 
     // ---- 视图：状态进、scene 树出 ----
+    /// takeover + 自绘标题栏 = 一条看不见的死区：命中侧把客户区顶部 titlebar_h 判成
+    /// HTCAPTION 吞掉点击，但框架在接管模式下不画标题栏。只警告一次，别每帧刷屏。
+    var g_warned_takeover_dead_zone = false;
+    /// 只回答"这一帧该不该打这条警告"，打印留在调用点 —— 这样"只打一次"能被单测直接断言，
+    /// 不用去抓 stderr。
+    fn shouldWarnTakeoverDeadZone(self_draw: bool) bool {
+        if (g_warned_takeover_dead_zone) return false;
+        g_warned_takeover_dead_zone = true;
+        return self_draw;
+    }
     fn buildView(self: *App, sc: *scene.Scene, s: f32, refs: *ViewRefs) !void {
         // 整树接管。消费方把整棵树自己建了，框架这条 demo 视图就不该再垫在底下
         // （否则会出现「产品界面下面还透着一层 demo 面板」的双层）。
         if (self.view_hook.takeover) |f| {
+            if (shouldWarnTakeoverDeadZone(g_self_draw)) {
+                std.debug.print(
+                    "[takeover] 接管模式框架不画标题栏，但客户区顶部 {d:.0}px 仍按 HTCAPTION 命中（点击会被当拖标题吞掉）。" ++
+                        "要么自己在 scene 里从 y=0 画标题栏，要么设 win.self_draw=false\n",
+                    .{self.cfg.metrics.titlebar_h * s},
+                );
+            }
             var api = ViewApi{ .host = self, .scene = sc, .scale = s, .refs = refs, .client_w = @floatFromInt(self.size[0]), .client_h = @floatFromInt(self.size[1]) };
             f(self.view_hook.ctx, &api);
             return;
@@ -6651,4 +6678,16 @@ fn utf8FromUtf16(cp: u32, out: *[4]u8) usize {
 fn keyDown(vk: usize) bool {
     const st = win32.GetKeyState(@intCast(vk));
     return (@as(u16, @bitCast(st)) & 0x8000) != 0;
+}
+
+test "takeover 死区警告只打一次，且仅在自绘标题栏时打" {
+    App.g_warned_takeover_dead_zone = false;
+    try std.testing.expect(App.shouldWarnTakeoverDeadZone(true));
+    // 第二次同一帧/后续帧都不该再打
+    try std.testing.expect(!App.shouldWarnTakeoverDeadZone(true));
+
+    // 系统标题栏（self_draw=false）：压根没有死区，不打
+    App.g_warned_takeover_dead_zone = false;
+    try std.testing.expect(!App.shouldWarnTakeoverDeadZone(false));
+    try std.testing.expect(!App.shouldWarnTakeoverDeadZone(true));
 }

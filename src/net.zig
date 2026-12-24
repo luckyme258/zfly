@@ -347,10 +347,10 @@ pub const Session = struct {
             .status = @intCast(@min(status, 65_535)),
             .body = try out.toOwnedSlice(alloc),
             .set_cookie = try sc.toOwnedSlice(alloc),
-        .rate_limit = rl.limit,
-        .rate_remaining = rl.remaining,
-        .rate_reset = rl.reset,
-        .has_next_page = rl.has_next,
+            .rate_limit = rl.limit,
+            .rate_remaining = rl.remaining,
+            .rate_reset = rl.reset,
+            .has_next_page = rl.has_next,
             .truncated = truncated,
         };
     }

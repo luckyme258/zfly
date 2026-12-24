@@ -27,6 +27,10 @@ pub const Config = struct {
 pub const WindowCfg = struct {
     /// 自绘标题栏：把系统 caption 抹掉（WM_NCCALCSIZE），标题栏画进客户区。
     /// 关掉就回到系统标题栏（此时 tb_* 全部无效）。
+    ///
+    /// 和 `view_hook.takeover` 的关系要留意：接管模式下框架**不画**标题栏（`buildView` 直接 return），
+    /// 但顶部 `titlebar_h` 仍按 `HTCAPTION` 命中。产品自己画标题栏就留默认 `true`；不画就必须设
+    /// `false`，否则那一条会被当成"看得见界面、点不动"的死区。
     self_draw: bool = true,
     /// 自绘标题栏底色，**支持 alpha**：alpha < 1 会和窗口底色混，
     /// 这是系统 caption 给不了的那部分自由度
