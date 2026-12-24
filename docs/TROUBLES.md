@@ -75,6 +75,20 @@ The important line is `demuxer-max-bytes`. The time window is very large, so the
 - More than 256 MiB usually does not help. In most cases the bottleneck is the network or the disk, not the buffer.
 - This looks the same as "decoding is slow". Check `demuxer-max-bytes` first.
 
+### Same entry: rescale quality is configurable too (new default)
+
+It also goes in before `mpv_initialize`, through `Scale` — this one is about the resampling kernel, not buffering:
+
+```zig
+.libmpvPlayer.createOpts(..., .{
+    .scale = .{ .up = "spline36", .down = "spline36", .correct_downscaling = true },
+})
+```
+
+The default moved from mitchell to **spline36**: a 1080p source fitted into an 1100px-wide client area is a 1.7x downscale, and mitchell is visibly soft at that ratio — it looks like "1080p that is somehow blurry". For the 0.1.x look, pass `.up = "mitchell", .down = "mitchell", .correct_downscaling = false` explicitly.
+
+`Scale` only changes how it looks, not CPU cost — it is all GPU work. On old iGPUs, going further up to lanczos will visibly cost frames.
+
 ---
 
 ## 2. Every project ships its own mpv dll `[not implemented]`

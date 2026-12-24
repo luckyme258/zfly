@@ -28,6 +28,27 @@ const player_cfg = @import("mpv.zig");
 /// 换一条播放路径不该悄悄换一套缓冲行为。null = 不传，交给 mpv 默认。
 pub const Cache = player_cfg.Cache;
 
+/// 缩放质量。`--scale` 管放大、`--dscale` 管缩小，两个方向分开设。
+///
+/// 默认从 mitchell 换成 spline36：1080p 片源铺到 1100 宽的客户区是一次 1.7 倍
+/// 降采样，mitchell 在这个倍率下明显偏软（"标称 1080p 却很糊"就是这么来的，见 #24）。
+/// spline36 降采样锐一档、ringing 很小，成本全在 GPU 上；老核显（HD 7480D）也吃得下，
+/// 再往上 lanczos 就不划算了。
+///
+/// 必须在 `mpv_initialize` 之前设，所以只能从创建口进，不是运行期属性。
+pub const Scale = struct {
+    up: ?[:0]const u8 = "spline36",
+    down: ?[:0]const u8 = "spline36",
+    /// 显式打开：降采样时按目标尺寸做低通，避免摩尔纹。默认开。
+    correct_downscaling: bool = true,
+};
+
+/// `createOpts` 的选项包。字段都有默认值，`.{}` 就是推荐配置。
+pub const Options = struct {
+    cache: Cache = .{},
+    scale: Scale = .{},
+};
+
 /// `observe_property` 的 reply_userdata，用来在事件里认出是哪个属性。
 const obs_time_pos: u64 = 1;
 const obs_duration: u64 = 2;
@@ -57,6 +78,13 @@ fn applyCacheOptions(lib: bmp.Lib, ctx: *bmp.mpv_handle, cache: Cache) void {
     if (cache.reconnect) setOptStr(lib, ctx, "stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5");
 }
 
+/// 缩放质量。和缓冲策略一样，必须在 initialize 之前落。
+fn applyScaleOptions(lib: bmp.Lib, ctx: *bmp.mpv_handle, sc: Scale) void {
+    if (sc.up) |v| setOptStr(lib, ctx, "scale", v);
+    if (sc.down) |v| setOptStr(lib, ctx, "dscale", v);
+    if (sc.correct_downscaling) setOptStr(lib, ctx, "correct-downscaling", "yes");
+}
+
 fn setOptStr(lib: bmp.Lib, ctx: *bmp.mpv_handle, name: [:0]const u8, val: [:0]const u8) void {
     const r = lib.set_option_string(ctx, name.ptr, val.ptr);
     if (r < 0) std.debug.print("[libmpv] 选项 {s}={s} 被拒：{s}\n", .{ name, val, lib.errStr(r) });
@@ -82,8 +110,14 @@ pub const Player = struct {
     tex: ?*dx.Texture2D = null,
     /// 给 UI 用的 TexId；0 = 还没有可用纹理
     tex_id: backend_mod.TexId = 0,
+    /// **纹理**尺寸。现在恒等于片源尺寸；#24 第二步做完后会等于目标显示尺寸。
     tw: u32 = 0,
     th: u32 = 0,
+    /// **片源**尺寸（mpv 的 `dwidth/dheight`，解码出来的视频尺寸）。
+    /// 算宽高比只能用这一对：`tw/th` 将来会跟着窗口走，拿它算比例会自己把自己拉变形。
+    /// 还没解码出尺寸时是 0，UI 读到 0 自己退回 16:9 兜底，不要拿纹理尺寸冒充。
+    src_w: u32 = 0,
+    src_h: u32 = 0,
 
     /// 出帧回调往这个窗口 PostMessage，把阻塞在 WaitMessage 的消息泵叫醒
     hwnd: win32.HWND = null,
@@ -123,6 +157,17 @@ pub const Player = struct {
         hwnd: win32.HWND,
         cache: Cache,
     ) !*Player {
+        return createOpts(lib, back, alloc, hwnd, .{ .cache = cache });
+    }
+
+    /// 建播放器并指定全部选项（缓冲策略 + 缩放质量）。都在 `mpv_initialize` 之前落。
+    pub fn createOpts(
+        lib: bmp.Lib,
+        back: *backend_mod.Backend,
+        alloc: std.mem.Allocator,
+        hwnd: win32.HWND,
+        opts_in: Options,
+    ) !*Player {
         const ctx = lib.create() orelse return error.MpvCreateFailed;
         errdefer lib.terminate_destroy(ctx);
 
@@ -145,7 +190,8 @@ pub const Player = struct {
             if (r < 0) std.debug.print("[libmpv] 选项 {s}={s} 被拒：{s}\n", .{ kv[0], kv[1], lib.errStr(r) });
         }
         // 缓冲策略也必须在 initialize 之前设，否则 mpv 已经按默认值建好 demuxer
-        applyCacheOptions(lib, ctx, cache);
+        applyCacheOptions(lib, ctx, opts_in.cache);
+        applyScaleOptions(lib, ctx, opts_in.scale);
 
         const ri = lib.initialize(ctx);
         if (ri < 0) {
@@ -335,6 +381,17 @@ pub const Player = struct {
         var h: i64 = 0;
         if (self.lib.get_property(self.ctx, "dwidth", bmp.FORMAT_INT64, &w) < 0) w = 0;
         if (self.lib.get_property(self.ctx, "dheight", bmp.FORMAT_INT64, &h) < 0) h = 0;
+        // 片源尺寸和纹理尺寸各算各的（#24）。dwidth 还没出来就保持 0，
+        // 不拿 1280×720 的兜底去冒充片源——那会让 UI 以为这是 720p 的片子。
+        if (w > 0 and h > 0) {
+            const sw: u32 = @intCast(@min(w, 7680));
+            const sh: u32 = @intCast(@min(h, 4320));
+            if (sw != self.src_w or sh != self.src_h) {
+                self.src_w = sw;
+                self.src_h = sh;
+                std.debug.print("[libmpv] 片源 {d}x{d}（纹理 {d}x{d}）\n", .{ sw, sh, self.tw, self.th });
+            }
+        }
         // 还没解码出尺寸：先给 16:9 兜底，等 FILE_LOADED 再来一次就换对了
         var tw: u32 = if (w > 0) @intCast(w) else 1280;
         var th: u32 = if (h > 0) @intCast(h) else 720;

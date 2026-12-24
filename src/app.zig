@@ -1493,7 +1493,9 @@ pub const App = struct {
         self.text = try text_mod.Text.init(backing, sheet, &self.backend.?);
         // 覆盖率 gamma（P1）：后缓冲是 sRGB、混合在线性空间，而系统在 sRGB 空间混字，
         // 两者对同一份覆盖率的亮度差三四成 —— 边缘发雾就是这么来的。
-        // 极性决定曲线方向：深底亮字压暗（2.0）、浅底暗字提亮（0.55）。
+        // 极性决定曲线方向：深底亮字 0.7、浅底暗字 0.55（旧注释写的 2.0 是坏的，
+        // 它会把 13px 真机字的字芯压断）。数值与实测依据只看 `applyTextGamma`，
+        // 这里不再复述——两边各写一份才会写反。
         // `ZFLY_TEXT_GAMMA=<数>` 可覆盖（1 = 恒等，用来 A/B 对比）。
         self.applyTextGamma();
         // 验收页开关归面板自己（`Ui.init`）；框架这里只补"文字对比实例"这种要引擎资源的。
@@ -1721,6 +1723,8 @@ pub const App = struct {
         }
         self.text.?.setRaster(raster);
 
+        // 0.22 只对 `.outline` 生效：GDI 路线的 `stem_expand` 走 `setExpand`（也是 0.22），
+        // 但那条路要求字体打在 4x 网格上，实测 GDI 侧基本是空转。别把它当 GDI 的字重补偿。
         var ex: f32 = 0.22;
         var buf2: [16]u16 = undefined;
         const n4 = win32.GetEnvironmentVariableW(@ptrCast(std.unicode.utf8ToUtf16LeStringLiteral("ZFLY_TEXT_EXPAND")), &buf2, buf2.len);
