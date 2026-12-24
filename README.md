@@ -4,12 +4,12 @@
 
 [![CI](https://github.com/luckyme258/zfly/actions/workflows/ci.yml/badge.svg)](https://github.com/luckyme258/zfly/actions/workflows/ci.yml)
 
-**Native Windows UI in Zig.** One 0.98 MiB exe, no runtime, no WebView, no DLLs to
+**Native Windows UI in Zig.** One 1.09 MiB exe, no runtime, no WebView, no DLLs to
 ship — zfly calls `user32` / `d3d11` / `dxgi` / `dwrite` / `d3dcompiler_47`
 directly and draws every pixel itself.
 
-- **0.98 MiB** (1,023,488 B) ReleaseSmall exe, statically linked, nothing to install beside it
-- **254 headless tests**, green on every push
+- **1.09 MiB** (1,146,368 B) ReleaseSmall exe, statically linked, nothing to install beside it
+- **266 headless tests**, green on every push
 - dirty-rect repaint, SDF rounded corners, CJK text, IME, tray icon, taskbar progress
 - Windows-only by design, MPL-2.0, Zig 0.17.1
 
@@ -196,7 +196,7 @@ Choose by what you cannot compromise on:
   work. That is capy; zfly implements every widget itself.
 - **A game, or a 3D scene.** That is mach; zfly has no 3D path.
 - **Windows only, one small exe, and CJK text you tune pixel by pixel.** That is
-  the case zfly was built for: no runtime, no DLLs, 0.98 MiB, DirectWrite shaping
+  the case zfly was built for: no runtime, no DLLs, 1.09 MiB, DirectWrite shaping
   and IME composition in-tree.
 
 If star count, a second maintainer or a longer track record matters, the other
