@@ -249,6 +249,16 @@ pub const SystemEvent = union(enum) { theme_dark: bool, font_changed: void, colo
 `SendMessageTimeout(HWND_BROADCAST, ...)`；字号变了行高就变，框架的度量缓存会一起作废，
 但**你自己的布局缓存**（算好的表格行高之类）要在 `on_system` 里跟着清。
 
+### `takeover` 下标题栏要自己画
+
+挂上 `ViewHook.takeover` 就是整棵树你自己建。框架**只有一样不干：不画标题栏**——
+`buildView` 在你的回调之后直接 return。其余的照旧：命中（顶部 `titlebar_h` 那条仍判
+`HTCAPTION`，三按钮热区仍判 `HTCLIENT`）、`windowCmd`、IME、脏区账本、定时器。
+
+所以不画就留下一条死区：顶部那条看着是你的内容，点下去却是拖标题。两条正确用法——
+自己画（从 `y = 0` 铺满、按钮自己摆、自己调 `windowCmd`），或者设 `win.self_draw = false`
+用系统标题栏。两样都不做，框架会在第一帧打一次 `[takeover]` 警告。
+
 ### 托盘图标
 
 ```zig

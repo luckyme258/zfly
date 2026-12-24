@@ -272,6 +272,20 @@ script cannot `PostMessage` it — use `SendMessage` or
 change: the framework drops its own metric caches, but **your** layout caches
 (measured table row heights, for instance) must be cleared in `on_system`.
 
+### Drawing your own title bar under `takeover`
+
+Install `ViewHook.takeover` and you build the whole view tree yourself. What the
+framework stops doing is one thing only: **it no longer draws the title bar** -
+`buildView` returns right after your callback. Everything else still runs: hit
+testing (`HTCAPTION` for the top `titlebar_h` band, `HTCLIENT` for the three
+buttons), `windowCmd`, IME, the dirty-rect ledger, timers.
+
+So leaving the title bar undrawn leaves a dead strip: the top band looks like your
+content but clicks there start a window drag. Two valid choices - draw it yourself
+(fill from `y = 0`, place the buttons, call `windowCmd`), or set
+`win.self_draw = false` and use the system caption. Pick neither and the framework
+prints one `[takeover]` warning on the first frame.
+
 ### Notification-area icon
 
 ```zig
