@@ -16,6 +16,12 @@
 //!
 //! 尺寸：mpv 的 FBO 纹理必须和视频同尺寸才不浪费，所以 `dwidth/dheight` 一变就重建纹理。
 //!   重建走 `releaseTexture`（延迟 2 帧回收），不会和刚提交的 batch 抢 SRV。
+//!
+//! 音频输出（**框架不接管**）：这里不设 `ao`，音频走 libmpv 自己的输出（Windows 上就是
+//!   mpv 自己开 wasapi）。这是有意的选择——不夺走消费方的设备选择权。
+//!   代价要说清：**两路播放同时出声不会自己互斥**，音乐 ↔ MV 这类同进程双播放源的互斥
+//!   由产品层负责（常见做法：进 MV 先停歌）。要指定设备就通过 `Options.extra_opts`
+//!   传 `.{ "ao", "wasapi" }` 这类项，别在这里加框架默认值。
 
 const std = @import("std");
 const bmp = @import("libmpv.zig");
@@ -47,6 +53,12 @@ pub const Scale = struct {
 pub const Options = struct {
     cache: Cache = .{},
     scale: Scale = .{},
+    /// 追加/覆盖 mpv 选项：一项一个 `key`、一个 `value`，在 `mpv_initialize` **之前**
+    /// 逐条 `mpv_set_option_string`——和外部进程那条路的 `extra_args` 同语义。
+    ///
+    /// 只能初始化前设的项必须走这里：`ao`、`alang`、`slang`、`audio=no`、`hwdec=no`。
+    /// 顺序上排在框架默认与 `cache`/`scale` 之后，所以同名的会**覆盖**框架默认值。
+    extra_opts: []const [2][:0]const u8 = &.{},
 };
 
 /// `observe_property` 的 reply_userdata，用来在事件里认出是哪个属性。
@@ -192,6 +204,8 @@ pub const Player = struct {
         // 缓冲策略也必须在 initialize 之前设，否则 mpv 已经按默认值建好 demuxer
         applyCacheOptions(lib, ctx, opts_in.cache);
         applyScaleOptions(lib, ctx, opts_in.scale);
+        // 消费方的追加项排最后：同名的覆盖框架默认（例：`hwdec=no`、`ao=wasapi`）
+        for (opts_in.extra_opts) |kv| setOptStr(lib, ctx, kv[0], kv[1]);
 
         const ri = lib.initialize(ctx);
         if (ri < 0) {
@@ -275,6 +289,60 @@ pub const Player = struct {
         _ = self.lib.set_property_string(self.ctx, "pause", if (on) "yes" else "no");
         // 乐观写缓存：状态栏当帧就该变，不用等 mpv 把事件推回来
         self.is_paused = on;
+    }
+
+    /// 运行时写属性（字符串形式），成功返回 true。
+    ///
+    /// `volume` / `mute` / `speed` / `aid` / `vid` / `sid` / `alang` / `slang` 全走这一条，
+    /// 框架不为每个属性铺一个方法（面会越铺越宽，见 #21）。
+    /// 只能在初始化前设的项（`ao`、`audio=no`、`alang` 之类）不在这里，走 `Options.extra_opts`。
+    pub fn setProperty(self: *Player, name: []const u8, value: []const u8) bool {
+        var nb: [96]u8 = undefined;
+        var vb: [256]u8 = undefined;
+        const nz = toZ(&nb, name) orelse {
+            std.debug.print("[libmpv] setProperty：属性名太长（{d} 字节）\n", .{name.len});
+            return false;
+        };
+        const vz = toZ(&vb, value) orelse {
+            std.debug.print("[libmpv] setProperty {s}：值太长（{d} 字节）\n", .{ name, value.len });
+            return false;
+        };
+        const r = self.lib.set_property_string(self.ctx, nz.ptr, vz.ptr);
+        if (r < 0) {
+            std.debug.print("[libmpv] setProperty {s}={s} 被拒：{s}\n", .{ name, value, self.lib.errStr(r) });
+            return false;
+        }
+        return true;
+    }
+
+    /// 运行时读属性（字符串形式），值写进调用方给的 `buf`，返回切出来的那片。
+    /// 读不到（属性不存在 / 还没有值）或值比 `buf` 长，都返回 null 并说明原因。
+    ///
+    /// `track-list` 这类 JSON 属性也走这里；解析归调用方——框架不规定它的形状，
+    /// 免得把 mpv 的 JSON 版本绑进接口。
+    pub fn getProperty(self: *Player, name: []const u8, buf: []u8) ?[]const u8 {
+        var nb: [96]u8 = undefined;
+        const nz = toZ(&nb, name) orelse return null;
+        const raw = self.lib.get_property_string(self.ctx, nz.ptr) orelse return null;
+        defer self.lib.free(@ptrCast(raw));
+        const s = std.mem.span(raw);
+        if (s.len > buf.len) {
+            std.debug.print("[libmpv] getProperty {s}：值 {d} 字节超过缓冲 {d}\n", .{ name, s.len, buf.len });
+            return null;
+        }
+        @memcpy(buf[0..s.len], s);
+        return buf[0..s.len];
+    }
+
+    /// 运行时读数值属性（double）。`volume` / `speed` / `width` / `height` 用这个，
+    /// 省掉一次字符串解析；读不到返回 null。
+    pub fn getPropertyF64(self: *Player, name: []const u8) ?f64 {
+        var nb: [96]u8 = undefined;
+        const nz = toZ(&nb, name) orelse return null;
+        var v: f64 = 0;
+        const r = self.lib.get_property(self.ctx, nz.ptr, bmp.FORMAT_DOUBLE, @ptrCast(&v));
+        if (r < 0) return null;
+        return v;
     }
 
     /// 只读缓存，不查 mpv（查一次要拿 core lock，播放忙时能堵几十毫秒）。

@@ -55,5 +55,11 @@ pub fn main(init: std.process.Init) !void {
     _ = zfly.imageFit;
     _ = zfly.Text;
 
+    // libmpv 扩展路径的对外面：运行时属性读写 + 创建口额外选项（#21）
+    std.mem.doNotOptimizeAway(&zfly.libmpvPlayer.Player.setProperty);
+    std.mem.doNotOptimizeAway(&zfly.libmpvPlayer.Player.getProperty);
+    std.mem.doNotOptimizeAway(&zfly.libmpvPlayer.Player.getPropertyF64);
+    _ = zfly.libmpvPlayer.Options;
+
     std.debug.print("[sim] link ok: version={s}\n", .{zfly.version});
 }

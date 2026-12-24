@@ -24,7 +24,7 @@ Start here when something goes wrong. Every entry has the same five parts: **wha
 | Long lists stutter when scrolling | [6](#6-long-lists-stutter-when-scrolling-workaround) |
 | Cannot select or copy text | [7](#7-cannot-select-or-copy-text-not-implemented) |
 | Child process fails with `ERROR_ACCESS_DENIED (5)` | [8](#8-child-process-fails-with-error_access_denied-5-fixed) |
-| libmpv cannot change volume or switch tracks | [9](#9-libmpv-cannot-change-properties-at-runtime-not-implemented) |
+| Changing volume, tracks or extra options on the libmpv path | [9](#9-libmpv-runtime-properties-and-extra-options-fixed) |
 | Clicks land on the row above or below | [10](#10-clicks-land-on-the-wrong-row-fixed) |
 
 ---
@@ -316,7 +316,7 @@ None.
 
 ---
 
-## 9. libmpv cannot change properties at runtime `[not implemented]`
+## 9. libmpv runtime properties and extra options `[fixed]`
 
 ### What you see
 
@@ -324,23 +324,41 @@ Calls that work with the external mpv process do not work on the libmpv path: se
 
 ### Why it happens
 
-The libmpv path exposes less than the external process. `Player` has 11 methods. Property observation is connected only for `time-pos`, `duration` and `pause`. The option table at create time is a fixed list of 10 items. There is no general `setProperty` or `getProperty`.
+`Player` used to expose 11 methods. Property observation was connected only for `time-pos`, `duration` and `pause`, and the option table at create time was a fixed list of 10 items — no general property access and no equivalent of the external path's `extra_args`.
 
 ### What to do
 
-If you need runtime properties, **use the external process path for now** and control it with command-line flags. The command line currently supports more than the FFI path.
+Upgrade. Both doors are open now:
+
+```zig
+// runtime read/write: covers volume / mute / speed / aid / vid / sid / alang / slang
+_ = p.setProperty("volume", "60");
+_ = p.setProperty("aid", "2");
+var buf: [512]u8 = undefined;
+if (p.getProperty("track-list", &buf)) |json| { /* parsing is yours */ }
+if (p.getPropertyF64("volume")) |v| { /* numeric properties skip the string */ }
+
+// options that only work before mpv_initialize go through the create call
+.libmpvPlayer.createOpts(lib, back, alloc, hwnd, .{
+    .extra_opts = &.{ .{ "ao", "wasapi" }, .{ "alang", "jpn,eng" } },
+});
+```
+
+`extra_opts` is applied after the framework defaults and after `cache` / `scale`, so a repeated key **overrides** the framework default.
 
 ### The numbers
 
-None.
+None. This is an interface-level change; no real playback was run to read `volume` / `track-list` back. Use a consumer product for that measurement.
 
 ### Limits
 
-- This is not a matter of adding a few methods. A general property interface must define types (string, int, double, flag), time units (seconds or milliseconds) and what happens on failure. The interface shape is not decided yet.
-- For `track-list`, you must parse the string yourself.
+- The framework still does **not** add one method per property (`setVolume`, `setMute`, …). `setProperty` already covers them; adding more only widens the maintenance surface.
+- `track-list` is handed over as a string; parsing belongs to the caller. The framework does not bind mpv's JSON shape into the interface.
+- **The framework does not own the audio output** (it never sets `ao`). Mutual exclusion between two players in one process (music ↔ MV) is the product's job — e.g. stop the song before entering MV. To pick a device, pass `ao` via `extra_opts`.
+- The only numeric getter is double; read `flag` / `int64` through `getProperty` and convert yourself.
+- Screenshots are still not implemented, but you can send `screenshot-to-file` yourself (the `command_string` path is open).
 
 ---
-
 ## 10. Clicks land on the wrong row `[fixed]`
 
 ### What you see
