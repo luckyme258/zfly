@@ -6,7 +6,25 @@ versions use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- `text.Raster.ct` / `ZFLY_TEXT_RASTER=ct` - ClearType 3x1 subpixel text. The
+  unhinted outline is rasterized into three horizontal 1/3-pixel channels and the
+  atlas block keeps them in RGB with alpha pinned to 0, so a mis-wired draw shows
+  a missing glyph instead of a white blob. Compositing is dual-source: the pixel
+  shader writes ink to `SV_Target0` and per-channel coverage to `SV_Target1`, and
+  `SRC1_COLOR` / `INV_SRC1_COLOR` blend factors give
+  `out = ink*cov + dst*(1-cov)` per channel - the `INV_SRC_COLOR` shortcut only
+  holds for white ink and leaves dark ink unblended. `Backend.ctSupported()` is
+  false when either the shader or the blend state cannot be created, and the text
+  layer then falls back to `hinted`, so a device that rejects dual-source blending
+  is never handed three-channel glyphs. Four GPU assertions render on the real
+  adapter and read the pixels back; a fifth compiles the shader itself.
+
+  Minimal tier only: opaque backgrounds, glyphs snapped to whole pixels at phase
+  0. The tradeoff is real and stated rather than papered over - sub-pixel advances
+  are dropped, so a run's internal spacing can drift by up to one pixel against
+  the un-snapped layout, and no multi-phase CT atlas ships in this release.
 
 ## [0.1.3] - 2026-12-25
 

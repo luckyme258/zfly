@@ -8,8 +8,8 @@
 ship — zfly calls `user32` / `d3d11` / `dxgi` / `dwrite` / `d3dcompiler_47`
 directly and draws every pixel itself.
 
-- **1.09 MiB** (1,146,368 B) ReleaseSmall exe, statically linked, nothing to install beside it
-- **266 headless tests**, green on every push
+- **1.10 MiB** (1,152,000 B) ReleaseSmall exe, statically linked, nothing to install beside it
+- **275 headless tests**, green on every push
 - dirty-rect repaint, SDF rounded corners, CJK text, IME, tray icon, taskbar progress
 - Windows-only by design, MPL-2.0, Zig 0.17.1
 
@@ -705,7 +705,7 @@ waiting to be fixed. Read it before you pick the framework.
 | Zig 0.17.1 only | Uses the new `std.Io` interfaces; other versions do not compile, and upgrades move with the version |
 | 0.x, no deprecation window | Signatures may change between minor releases — pin a commit or a tag |
 | Video texture is a full-frame blit | The libmpv extension renders into a texture and composites it, so each frame costs one full-screen copy. Measured at 720p: 3.17 MB/frame, ~20% process CPU while playing; 1080p is ~8.3 MB/frame, 4K is more |
-| Glyphs are GDI grayscale, not ClearType | The default 1× grid-fitted raster pins stems to the pixel grid, so there is neither colour fringing nor the grey halo left by 4× downsampling. The price is phase 0 only — switch to the 4× outline mode when you need to shift glyphs by 1/4 px. Atlas cap is 1024 KB, so extreme weight/size spreads evict and re-raster |
+| ClearType is opt-in, and minimal | The default raster is still GDI grayscale, 1× grid-fitted: stems pin to the pixel grid, so there is neither colour fringing nor the grey halo left by 4× downsampling, and the 4× outline mode covers sub-pixel phases. `ZFLY_TEXT_RASTER=ct` additionally turns on ClearType 3×1 three-channel text through dual-source blending, but that tier only covers opaque backgrounds with glyphs snapped to whole pixels (no sub-pixel phase), and it silently falls back to the default raster when the GPU rejects dual-source blending. Atlas cap is 1024 KB, so extreme weight/size spreads evict and re-raster |
 | The video extension needs your own `libmpv-2.dll` | ~120 MB, not in the repo and not in release artifacts; only mpv's official Windows builds are tested |
 | D3D11 is the only backend | No Vulkan / D3D12 / OpenGL backend. Old GPUs (e.g. HD 7480D with 2015 drivers) need `ZFLY_MPV_RENDERER=gpu` on the libmpv side |
 | Thumbnail buttons need the preview flyout to exist | Those buttons live inside the flyout that pops up when you hover a taskbar button. `setThumbButtons` returns `hr=0x0` (the shell accepted it), but if the machine or session never shows that flyout (some remote sessions and policy-trimmed taskbars do not), the buttons are installed and invisible — hovering the taskbar button simply does nothing |
