@@ -6,6 +6,10 @@ versions use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.1.4] - 2026-12-27
+
 ### Added
 
 - `text.Raster.ct` / `ZFLY_TEXT_RASTER=ct` - ClearType 3x1 subpixel text. The
