@@ -90,16 +90,16 @@ zig build run        # 编译并打开示例面板
 
 ```powershell
 cd 你的项目
-zig fetch --save https://github.com/luckyme258/zfly/archive/refs/tags/v0.1.3.tar.gz
+zig fetch --save https://github.com/luckyme258/zfly/archive/refs/tags/v0.1.4.tar.gz
 ```
 
-写进去是这样。这个 hash 是 v0.1.3 的真值，换 tag 就跟着换：
+写进去是这样。这个 hash 是 v0.1.4 的真值，换 tag 就跟着换：
 
 ```zig
 .dependencies = .{
     .zfly = .{
-        .url = "https://github.com/luckyme258/zfly/archive/refs/tags/v0.1.3.tar.gz",
-        .hash = "zfly-0.1.3-TeP9BgNOKwDhZ0qgqm2SVveWfeV_omcOMH98dpztaf6p",
+        .url = "https://github.com/luckyme258/zfly/archive/refs/tags/v0.1.4.tar.gz",
+        .hash = "zfly-0.1.4-TeP9Bg_RKwCovk0Z294KzElyuTxA4QRAfEhKwndn3Qcn",
     },
 },
 ```
