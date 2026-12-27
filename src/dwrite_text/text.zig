@@ -165,6 +165,10 @@ pub const Raster = enum {
     /// 笔画落在像素格上，不会像 4x 超采样那样被盒平均摊出一圈灰边。
     /// 代价：advance/left 都是整数像素，亚像素相位失效（phase 参数被忽略）。
     hinted,
+    /// ClearType 3x1：P3 的未 hinting 轮廓 + 横向 1/3 像素**三通道**覆盖率
+    /// （`raster.rasterizeCt`），图集里 RGB 存三通道权重、采样走 per-channel 混合。
+    /// 只做最小档：整数落位（相位恒 0）+ 不透明底。上屏链路见 backend 的 `ps_ct`。
+    ct,
 };
 
 pub const FontEntry = struct {
@@ -212,6 +216,9 @@ pub const Glyph = struct {
     dy: i32 = 0,
     /// 最后一次被用到的帧号（LRU 依据，见 evictColdest）
     last_frame: u32 = 0,
+    /// 这块位图是不是三通道（ClearType 3x1）。true 时 quad 必须走 ct 混合分支，
+    /// 拿普通白字那条路画会得到 alpha=0（整块不画）。
+    ct: bool = false,
 };
 
 pub const Text = struct {
@@ -238,6 +245,8 @@ pub const Text = struct {
     rich_h_cache: std.AutoHashMap(u64, f32),
     backing: std.mem.Allocator,
     gamma: [256]u8 = undefined,
+    /// sRGB 编码表（线性 → 屏幕编码），只给 ClearType 三通道用（见 `buildSrgbEnc`）
+    srgb_enc: [256]u8 = undefined,
     /// 覆盖率 gamma 的指数。1.0 = 恒等（旧行为）。
     /// 为什么要有它：后缓冲是 sRGB、混合在线性空间发生，而 Windows（GDI / DirectWrite）
     /// 是在 sRGB 空间把字形覆盖率和底色混起来的。同一份覆盖率在两种空间里出来的
@@ -389,6 +398,7 @@ pub const Text = struct {
         // 才能拿到"和系统在 sRGB 空间混出来一样"的观感（见 `gamma_exp` 的注释）。
         // 默认 1.0 = 恒等；产品侧按主题极性调 `setGamma`。
         self.rebuildGamma();
+        self.buildSrgbEnc();
         @memcpy(self.families[0][0..DEFAULT_FAMILY.len], DEFAULT_FAMILY);
         self.family_len[0] = DEFAULT_FAMILY.len;
         {
@@ -441,6 +451,19 @@ pub const Text = struct {
             const a = @as(f32, @floatFromInt(i)) / 255.0;
             const v = std.math.pow(f32, a, e) * 255.0;
             self.gamma[i] = @intFromFloat(@min(255.0, @round(v)));
+        }
+    }
+
+    /// sRGB 编码表（线性 → 屏幕编码）。只给 ClearType 三通道用：
+    /// 图集纹理是 `R8G8B8A8_UNORM_SRGB`，采样时硬件会把 RGB 反解码回线性，
+    /// 所以烘焙期必须先编码一次，否则三通道权重被多压一层 gamma，整行字发淡。
+    /// alpha 通道不参与 sRGB 解码，所以灰度路（覆盖率存在 alpha）不需要它。
+    fn buildSrgbEnc(self: *Text) void {
+        var i: u32 = 0;
+        while (i < 256) : (i += 1) {
+            const l = @as(f32, @floatFromInt(i)) / 255.0;
+            const s = if (l <= 0.0031308) l * 12.92 else 1.055 * std.math.pow(f32, l, 1.0 / 2.4) - 0.055;
+            self.srgb_enc[i] = @intFromFloat(@round(std.math.clamp(s, 0.0, 1.0) * 255.0));
         }
     }
 
@@ -1008,6 +1031,32 @@ pub const Text = struct {
 
         const shift = @as(f32, @floatFromInt(phase)) / @as(f32, @floatFromInt(PHASES));
 
+        // ---- ClearType 3x1：横向 1/3 像素三通道覆盖率（最小档：整数落位 + 不透明底）----
+        if (self.raster == .ct) {
+            const bm = raster.rasterizeCt(raw, scale, 0, self.expandFor(size_px)) catch return null;
+            defer std.heap.page_allocator.free(bm.rgb);
+            if (bm.w == 0 or bm.h == 0) return null;
+            const block = self.allocGlyphBlock(bm.w, bm.h) orelse return null;
+            // 每通道先过同一张 gamma 表（和灰度路同一口径：sRGB 混合 vs 线性混合的补偿），
+            // 再按 sRGB 编码一次（图集是 UNORM_SRGB，采样时硬件会反解码，不编码就少一层亮度）
+            const tmp = self.backing.alloc(u8, @as(usize, bm.w) * bm.h * 3) catch return null;
+            defer self.backing.free(tmp);
+            for (bm.rgb, 0..) |c, i| tmp[i] = self.srgb_enc[self.gamma[c]];
+            self.sheet.blitRGB(block, bm.w, bm.h, tmp);
+            const region = self.sheet.regionAt(block.x, block.y, block.w, block.h);
+            self.queueUpload(region);
+            self.phases_baked += 1;
+            self.glyphs_baked += 1;
+            if (self.bench) self.tb_glyphs += 1;
+            g.region = region;
+            g.left = @floatFromInt(bm.left);
+            g.dy = -bm.top;
+            g.ct = true;
+            g.last_frame = self.frame_tag;
+            self.cache.put(key, g) catch {};
+            return g;
+        }
+
         const bm = raster.rasterize(raw, scale, shift, self.expandFor(size_px)) catch return null;
         if (self.bench) {
             const now = win32.nowNs();
@@ -1050,6 +1099,9 @@ pub const Text = struct {
         if (self.raster == .hinted) return self.glyphHinted(weight, cp, size_px);
         // P3：走未 hinting 轮廓自绘（缓存键一样，实例不同 → 互不干扰）
         if (self.raster == .outline) return self.glyphOutline(weight, cp, size_px, phase);
+        // ClearType 3x1：同一份轮廓几何，但横向按 1/3 像素出三通道；
+        // 只做整数落位（相位恒 0），多相位图集等拿到消费方"相位实际命中率"再定
+        if (self.raster == .ct) return self.glyphOutline(weight, cp, size_px, 0);
         // 降级档里不再烘相位 1..3：同一份字形的显存需求立刻降到 1/4
         if (self.no_phases and phase != 0) return self.glyph(weight, cp, size_px, 0);
         const size_q4: u16 = sizeQ4(size_px);
@@ -1510,7 +1562,11 @@ pub const Text = struct {
     }
 
     /// pen 的水平小数部分 → 相位档 + 该字形的整数起点
-    fn penPhase(pen_x: f32) struct { x: f32, phase: u32 } {
+    fn penPhase(self: *const Text, pen_x: f32) struct { x: f32, phase: u32 } {
+        // ClearType 3x1：三通道覆盖率是"贴在像素列上"的，落点必须取整去相位。
+        // 半像素落位等于把三条子像素列整体错开 1/3，色边会和格子打架（还会被 linear 拉糊）。
+        // 只吸附落位，不动 advance：字距仍是小数累积，排版宽度不变。
+        if (self.raster == .ct) return .{ .x = snap(pen_x), .phase = 0 };
         const base = @floor(pen_x);
         var frac = pen_x - base;
         if (frac < 0) frac = 0;
@@ -1816,7 +1872,7 @@ pub const Text = struct {
         while (nextCodepoint(text, &i)) |cp| {
             if (cp == '\n') break;
             if (cp == '\r' or cp == '\t') continue;
-            const ph = penPhase(pen_x);
+            const ph = self.penPhase(pen_x);
             const g = self.glyph(weight, cp, size_px, ph.phase) orelse {
                 // 这个字这次没画出来（图集满 / 这帧烘焙预算用尽）：位置照走，只是不画，
                 // 别让后面的字挤过来——宽度来自 `advance`，和烤没烤出来无关
@@ -1835,6 +1891,7 @@ pub const Text = struct {
                     .h = g.region.h,
                     .color = color,
                     .uv = .{ g.region.u0, g.region.v0, g.region.u1, g.region.v1 },
+                    .ct = g.ct,
                 };
                 self.dumpGlyph(cp, size_px, weight, ph.phase, g, quads[n.*].x, quads[n.*].y);
                 n.* += 1;
@@ -1845,7 +1902,7 @@ pub const Text = struct {
         if (cut) {
             const el = self.glyph(weight, '…', size_px, 0) orelse return pen_x - x0;
             if (max_w > 0 and pen_x + el.advance > x0 + max_w) return pen_x - x0;
-            const ph = penPhase(pen_x);
+            const ph = self.penPhase(pen_x);
             const g = if (ph.phase == 0) el else (self.glyph(weight, '…', size_px, ph.phase) orelse el);
             if (g.region.w > 0 and n.* < quads.len) {
                 quads[n.*] = .{
@@ -1855,6 +1912,7 @@ pub const Text = struct {
                     .h = g.region.h,
                     .color = color,
                     .uv = .{ g.region.u0, g.region.v0, g.region.u1, g.region.v1 },
+                    .ct = g.ct,
                 };
                 self.dumpGlyph('…', size_px, weight, ph.phase, g, quads[n.*].x, quads[n.*].y);
                 n.* += 1;
@@ -1955,7 +2013,7 @@ pub const Text = struct {
                 continue;
             };
             // 折行后 pen_x 变了，相位必须重算，否则字会画到上一行的位置
-            const ph = penPhase(pen_x);
+            const ph = self.penPhase(pen_x);
             const g = if (ph.phase == 0) g0 else (self.glyph(weight, cp, size_px, ph.phase) orelse g0);
             if (g.region.w > 0 and n.* < quads.len) {
                 quads[n.*] = .{
@@ -1965,6 +2023,7 @@ pub const Text = struct {
                     .h = g.region.h,
                     .color = color,
                     .uv = .{ g.region.u0, g.region.v0, g.region.u1, g.region.v1 },
+                    .ct = g.ct,
                 };
                 self.dumpGlyph(cp, size_px, weight, ph.phase, g, quads[n.*].x, quads[n.*].y);
                 n.* += 1;

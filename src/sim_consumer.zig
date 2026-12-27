@@ -61,6 +61,11 @@ pub fn main(init: std.process.Init) !void {
     std.mem.doNotOptimizeAway(&zfly.net.Session.initWith);
     _ = zfly.net.Session.Options;
 
+    // netWorker 的对外面：结果落袋后主动叫醒 UI（#28）
+    _ = zfly.netWorker.wake_msg;
+    _ = @offsetOf(zfly.netWorker.Worker, "wake_hwnd");
+    std.mem.doNotOptimizeAway(&zfly.ViewApi.wakeHwnd);
+
     // libmpv 扩展路径的对外面：属性读写 + 创建口额外选项（#21）、目标尺寸与宽高比（#24）
     std.mem.doNotOptimizeAway(&zfly.libmpvPlayer.Player.setProperty);
     std.mem.doNotOptimizeAway(&zfly.libmpvPlayer.Player.getProperty);

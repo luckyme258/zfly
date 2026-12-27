@@ -109,6 +109,9 @@ pub const Quad = struct {
     border_col: [4]f32 = .{ 0, 0, 0, 0 },
     /// 外部纹理槽位（createTextureRGBA8 返回的 TexId）；0 = 不走外部纹理
     tex: u16 = 0,
+    /// 三通道覆盖率（ClearType 3x1）：图集 RGB 存的是逐通道权重，必须走 per-channel 混合。
+    /// 置位后这一撮 quad 会切成独立的一段（换混合态 + 换 PS），所以别在同色字形之间乱插。
+    ct: bool = false,
 };
 
 /// 外部全彩纹理槽位号：有效值 1..image_limit，0 保留给"没有外部纹理"
@@ -130,6 +133,9 @@ const swap_buffer_count: u32 = 3;
 const batch_vertices: u32 = 4096; // 单块 vbuf 容量：4096×96 ≈ 393 KB（两块共 ≈786 KB，原来是 3.1 MB）
 /// 单帧图元硬上限。顶点暂存区按它分配，和 vbuf 容量解耦 —— 超了就多切几段 Draw
 const max_quads: u32 = 5460;
+/// `quad_tex` 的高位：这一撮 quad 是三通道覆盖率（ClearType 3x1），要走独立混合态 + ps_ct。
+/// 低位仍然是原来的纹理编码（0 纯色 / 1 图集 / 2+n 外部槽）。
+const ct_bit: u16 = 0x8000;
 
 pub const Stats = struct {
     quads: u32 = 0,
@@ -264,6 +270,55 @@ fn rel(obj: ?*anyopaque) void {
     if (obj) |o| dx.releaseUnknown(o);
 }
 
+/// ClearType 3x1 的像素着色器：**双源输出**（SV_Target0 = 墨色，SV_Target1 = 三通道覆盖率）。
+///
+/// 为什么必须双源：我们要的是逐通道的
+///     out.rgb = ink.rgb * cov.rgb + dst.rgb * (1 - cov.rgb)
+/// 单通道 alpha 混合只能给出 `dst * (1 - a)`，a 是标量，横向三条子像素列压不进一个数。
+/// 双源下把覆盖率当混合因子（SRC1_COLOR / INV_SRC1_COLOR），公式正好对上，
+/// 而且不需要把颜色乘进去（换成 INV_SRC_COLOR 那条路只在纯白字时成立，深色字会整块不压暗）。
+///
+/// 只用在不透明底上：alpha 通道走 ZERO/ONE，底色的 a 一个字节都不动。
+pub const shader_ct_src =
+    \\Texture2D atlas : register(t0);
+    \\SamplerState samp : register(s0);
+    \\
+    \\struct VSOut {
+    \\    float4 pos : SV_Position;
+    \\    float2 uv  : TEXCOORD0;
+    \\    float2 local : TEXCOORD1;
+    \\    float2 ext : TEXCOORD2;
+    \\    float  radius : TEXCOORD3;
+    \\    float  gy : TEXCOORD4;
+    \\    float4 col : COLOR0;
+    \\    float4 col2 : TEXCOORD5;
+    \\    float  tex : TEXCOORD6;
+    \\    float4 clip : TEXCOORD7;
+    \\    float  border_w : TEXCOORD8;
+    \\    float4 border_col : COLOR1;
+    \\};
+    \\
+    \\struct CtOut {
+    \\    float4 color : SV_Target0;
+    \\    float4 mask  : SV_Target1;
+    \\};
+    \\
+    \\CtOut ps_ct(VSOut i)
+    \\{
+    \\    // 滚动容器裁剪：和 ps_main 同一套规则（scissor 每 pass 只有一个，跟脏区冲突）
+    \\    if (i.clip.z > i.clip.x &&
+    \\        (i.pos.x < i.clip.x || i.pos.x >= i.clip.z ||
+    \\         i.pos.y < i.clip.y || i.pos.y >= i.clip.w)) discard;
+    \\
+    \\    // 图集 RGB 就是三通道覆盖率（烘焙期已过 gamma + sRGB 编码，采样时硬件反解码）
+    \\    float3 cov = atlas.Sample(samp, i.uv).rgb;
+    \\    CtOut o;
+    \\    o.color = float4(i.col.rgb, 1.0f);
+    \\    o.mask = float4(cov, 1.0f);
+    \\    return o;
+    \\}
+;
+
 /// 写一个 quad 的 6 个顶点（两个三角形，顺序固定：左上、右上、左下 / 右上、右下、左下）。
 /// 顶点只在这里造，渐变/描边/裁剪都靠顶点属性带下去，片元不再需要任何 per-quad 常量。
 fn emitQuad(
@@ -348,6 +403,10 @@ pub const Backend = struct {
     rs_scissor: *dx.RasterizerState,
     rs_no_scissor: *dx.RasterizerState,
     blend: *dx.BlendState,
+    /// ClearType 3x1 的 per-channel 混合态（双源：SRC1_COLOR / INV_SRC1_COLOR）。
+    /// 与 `ps_ct` 成对出现：两个都在才能画三通道字，任一缺就整体降级（`ctSupported`）。
+    blend_ct: ?*dx.BlendState = null,
+    ps_ct: ?*dx.PixelShader = null,
     sampler: *dx.SamplerState,
     atlas_tex: ?*anyopaque = null,
     atlas_srv: ?*dx.ShaderResourceView = null,
@@ -571,6 +630,10 @@ pub const Backend = struct {
         dx.releaseUnknown(@ptrCast(self.rs_scissor));
         dx.releaseUnknown(@ptrCast(self.rs_no_scissor));
         dx.releaseUnknown(@ptrCast(self.blend));
+        if (self.blend_ct) |b| dx.releaseUnknown(@ptrCast(b));
+        self.blend_ct = null;
+        if (self.ps_ct) |p| dx.releaseUnknown(@ptrCast(p));
+        self.ps_ct = null;
         dx.releaseUnknown(@ptrCast(self.sampler));
         dx.releaseUnknown(@ptrCast(self.vs));
         dx.releaseUnknown(@ptrCast(self.ps));
@@ -578,6 +641,12 @@ pub const Backend = struct {
         self.context.release();
         self.device.release();
         std.heap.page_allocator.free(self.scratch);
+    }
+
+    /// 三通道（ClearType 3x1）上屏是否可用：PS 和双源混合态都在才算。
+    /// 老驱动不认双源混合时两者会是 null，文本层据此退回灰度档，不能烤了三通道却画不出去。
+    pub fn ctSupported(self: *const Backend) bool {
+        return self.ps_ct != null and self.blend_ct != null;
     }
 
     /// 设备丢了没有（Present 或取后缓冲时报过 DXGI_ERROR_DEVICE_*）。
@@ -825,6 +894,23 @@ pub const Backend = struct {
         if (!dx.succeeded(hr)) return error.CreatePsFailed;
         self.ps = ps.?;
 
+        // ClearType 三通道的 PS：编译/创建失败**不算致命**——老驱动不认双源混合时
+        // 整个程序还得能开。失败就留 null，`ctSupported()` 为 false，文本层退回灰度档。
+        {
+            if (dx.compileBlob(shader_ct_src, "ps_ct", "ps_5_0", dx.compile_flags_strict)) |ct_blob| {
+                defer ct_blob.release();
+                var psc: ?*dx.PixelShader = null;
+                const hrc = self.device.vtbl.CreatePixelShader(self.device, ct_blob.ptr(), ct_blob.len(), null, &psc);
+                if (dx.succeeded(hrc)) {
+                    self.ps_ct = psc;
+                } else {
+                    std.debug.print("[warn] ps_ct 创建失败（hr=0x{x}）：ClearType 三通道关闭，文字退回灰度档\n", .{@as(u32, @bitCast(hrc))});
+                }
+            } else {
+                std.debug.print("[warn] ps_ct 编译失败：ClearType 三通道关闭，文字退回灰度档\n", .{});
+            }
+        }
+
         const stride: u32 = @sizeOf(Vertex);
         const elems = [_]dx.InputElementDesc{
             .{ .semantic_name = "POSITION", .semantic_index = 0, .format = dx.DXGI_FORMAT_R32G32_FLOAT, .input_slot = 0, .aligned_byte_offset = 0, .input_slot_class = dx.D3D11_INPUT_PER_VERTEX_DATA, .instance_data_step_rate = 0 },
@@ -888,6 +974,34 @@ pub const Backend = struct {
         hr = self.device.vtbl.CreateBlendState(self.device, &bdesc, &blend);
         if (!dx.succeeded(hr)) return error.CreateBlendFailed;
         self.blend = blend.?;
+
+        // ClearType 三通道的混合态：把 PS 的第二个输出（SV_Target1 = 覆盖率）当混合因子，
+        //   out.rgb = ink.rgb * cov.rgb + dst.rgb * (1 - cov.rgb)
+        // alpha 用 ZERO/ONE 原样保住底色（三通道字只允许画在不透明底上）。
+        // 与 ps_ct 成对：任一失败就不置位，`ctSupported()` 判 false。
+        if (self.ps_ct != null) {
+            var cbd: dx.BlendDesc = std.mem.zeroes(dx.BlendDesc);
+            cbd.alpha_to_coverage_enable = 0;
+            cbd.independent_blend_enable = 0;
+            for (&cbd.render_target) |*rt| {
+                rt.blend_enable = 1;
+                rt.src_blend = dx.D3D11_BLEND_SRC1_COLOR;
+                rt.dest_blend = dx.D3D11_BLEND_INV_SRC1_COLOR;
+                rt.blend_op = dx.D3D11_BLEND_OP_ADD;
+                rt.src_blend_alpha = dx.D3D11_BLEND_ZERO;
+                rt.dest_blend_alpha = dx.D3D11_BLEND_ONE;
+                rt.blend_op_alpha = dx.D3D11_BLEND_OP_ADD;
+                rt.render_target_write_mask = @intCast(dx.D3D11_COLOR_WRITE_ENABLE_ALL);
+            }
+            var cblend: ?*dx.BlendState = null;
+            const hrc = self.device.vtbl.CreateBlendState(self.device, &cbd, &cblend);
+            if (dx.succeeded(hrc)) {
+                self.blend_ct = cblend;
+            } else {
+                std.debug.print("[warn] ct 混合态创建失败（hr=0x{x}）：ClearType 三通道关闭\n", .{@as(u32, @bitCast(hrc))});
+                self.ps_ct = null;
+            }
+        }
 
         const sdesc: dx.SamplerDesc = .{
             .filter = dx.D3D11_FILTER_MIN_MAG_MIP_LINEAR,
@@ -1834,7 +1948,9 @@ pub const Backend = struct {
                 // 纹理编码：0 纯色、1 图集、2+n 外部第 n 槽（外部纹理优先于 uv）
                 const tex_enc: u16 = if (self.paint_probe == 2) 0 else if (q.tex != 0) q.tex + 1 else if (q.uv != null) 1 else 0;
                 const texf: f32 = @floatFromInt(tex_enc);
-                if (nq < max_quads) self.quad_tex[nq] = tex_enc;
+                // 三通道字打上高位标记：它要走独立的混合态 + ps_ct，编码值本身仍是"图集"
+                const is_ct = q.ct and self.blend_ct != null and self.ps_ct != null;
+                if (nq < max_quads) self.quad_tex[nq] = tex_enc | (if (is_ct) ct_bit else 0);
                 const l: f32 = (q.x / wpx) * 2.0 - 1.0;
                 const t: f32 = 1.0 - (q.y / hpx) * 2.0;
                 const r: f32 = ((q.x + q.w) / wpx) * 2.0 - 1.0;
@@ -1873,6 +1989,10 @@ pub const Backend = struct {
                 ctx.vtbl.RSSetState(ctx, self.rs_scissor);
                 ctx.vtbl.RSSetScissorRects(ctx, 1, &clip);
             }
+            // 每段开头复位成常规档：混合态与 PS 在段循环外只设过一次，
+            // 上一段尾部如果停在 ct 档（最后一批是三通道字），这里不复位就会把整段带歪
+            ctx.vtbl.OMSetBlendState(ctx, self.blend, null, 0xFFFFFFFF);
+            ctx.vtbl.PSSetShader(ctx, self.ps, null, 0);
 
             if (vi > 0) {
                 const stride: u32 = @sizeOf(Vertex);
@@ -1883,12 +2003,33 @@ pub const Backend = struct {
                 var qi: u32 = 0;
                 var off: usize = 0;
                 var cur_key: u16 = 0; // 当前 t1 的绑定：0 = 空（纯色和图集都走 t0，不用切）
+                // 当前是不是三通道段：混合态和 PS 都跟着它走，所以它也是分段键的一部分
+                var cur_ct: bool = false;
                 while (qi < nq) {
-                    const enc: u16 = self.quad_tex[qi];
+                    const raw: u16 = self.quad_tex[qi];
+                    const is_ct: bool = (raw & ct_bit) != 0;
+                    const enc: u16 = raw & ~ct_bit;
                     // 分组键只认"外部纹理槽"：纯色(0) 与图集(1) 共用 t0，不能拆成两个 batch
                     const key: u16 = if (enc >= 2) enc else 0;
                     var qj: u32 = qi + 1;
-                    while (qj < nq and (if (self.quad_tex[qj] >= 2) self.quad_tex[qj] else 0) == key) : (qj += 1) {}
+                    while (qj < nq) : (qj += 1) {
+                        const r2 = self.quad_tex[qj];
+                        if (((r2 & ct_bit) != 0) != is_ct) break;
+                        const e2: u16 = r2 & ~ct_bit;
+                        if ((if (e2 >= 2) e2 else 0) != key) break;
+                    }
+
+                    // 三通道段：换混合态 + 换 PS（两者必须成对切，双源混合对着普通 PS 是未定义行为）
+                    if (is_ct != cur_ct) {
+                        if (is_ct) {
+                            ctx.vtbl.OMSetBlendState(ctx, self.blend_ct, null, 0xFFFFFFFF);
+                            ctx.vtbl.PSSetShader(ctx, self.ps_ct, null, 0);
+                        } else {
+                            ctx.vtbl.OMSetBlendState(ctx, self.blend, null, 0xFFFFFFFF);
+                            ctx.vtbl.PSSetShader(ctx, self.ps, null, 0);
+                        }
+                        cur_ct = is_ct;
+                    }
 
                     if (key != cur_key) {
                         var bind_srv: ?*dx.ShaderResourceView = null;

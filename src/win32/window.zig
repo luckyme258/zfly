@@ -106,6 +106,10 @@ pub extern "user32" fn KillTimer(HWND, usize) callconv(.winapi) i32;
 pub const WM_TIMER: u32 = 0x0113;
 pub const WM_COMMAND: u32 = 0x0111;
 pub const WM_APP: u32 = 0x8000;
+/// 框架的"唤醒出一帧"消息号。窗口过程收到它就走 `hookEvent(.wake)`；
+/// 外部线程（`net_worker`）要叫醒 UI 也投这一条。**两端必须同号**，
+/// 所以号码只在这里定义一次，`app.zig` 与 `net_worker.zig` 都从这里取。
+pub const WM_WAKE: u32 = WM_APP + 1;
 
 // ---- DWM：标题栏外观 ----
 // 记一条硬约束：**系统标题栏(caption)永远不透明**，DWMWA 里没有任何接受 alpha 的项。

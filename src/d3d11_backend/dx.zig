@@ -93,6 +93,14 @@ pub const D3D11_BLEND_ZERO: u32 = 1;
 pub const D3D11_BLEND_ONE: u32 = 2;
 pub const D3D11_BLEND_SRC_ALPHA: u32 = 5;
 pub const D3D11_BLEND_INV_SRC_ALPHA: u32 = 6;
+/// 双源混合（Dual-source blending）：第二个像素着色器输出（SV_Target1）当混合因子。
+/// 取值按 D3D11_BLEND 枚举：ZERO=1 ONE=2 SRC_COLOR=3 INV_SRC_COLOR=4 … BLEND_FACTOR=14 INV_BLEND_FACTOR=15、
+/// SRC1_COLOR=16、INV_SRC1_COLOR=17。14/15 是"混合常量"那一对，不是第二输出的：拿错相当于把因子取成
+/// BlendFactor 数组（没设置时读 1），结果是整块刷成墨色 —— 这条实测踩过（黑墨白底被画成全黑）。
+pub const D3D11_BLEND_SRC1_COLOR: u32 = 16;
+pub const D3D11_BLEND_INV_SRC1_COLOR: u32 = 17;
+/// 只有 ClearType 3x1 用它：逐通道覆盖率需要 `out = ink*cov + dst*(1-cov)`，
+/// 而单通道 alpha 混合表达不了"每个通道各自的 1-cov"。
 pub const D3D11_BLEND_OP_ADD: u32 = 1;
 pub const D3D11_COMPARISON_ALWAYS: u32 = 8;
 pub const D3D11_MAP_WRITE_DISCARD: u32 = 4;

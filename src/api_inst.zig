@@ -71,6 +71,7 @@ const api_methods = [_][:0]const u8{
     // 帧调度
     "requestFrame",
     "wake",
+    "wakeHwnd",
     // 输入框
     "editBind",
     "editFocus",
@@ -143,6 +144,7 @@ test "ViewApi：全部公开方法可实例化" {
         // ---- 帧调度 ----
         api.requestFrame();
         api.wake();
+        _ = api.wakeHwnd();
 
         // ---- 输入框 ----
         _ = api.editBind(0);

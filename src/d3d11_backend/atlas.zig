@@ -183,6 +183,30 @@ pub const Sheet = struct {
         }
     }
 
+    /// 贴一张**三通道覆盖率**位图（ClearType 3x1）：源数据每像素 3 字节（R/G/B），
+    /// 已由调用方过完 gamma + sRGB 编码（图集纹理是 R8G8B8A8_UNORM_SRGB，采样时硬件会反解码）。
+    ///
+    /// alpha 一律写 0，这是有意的"失败安全"：这张图只能走三通道混合（`Backend` 的 ct
+    /// 混合态 + `ps_ct`）。万一它被当成普通白字（白 RGB + alpha）画出去，alpha=0 等于
+    /// 什么都不画——只是缺字，一眼能看出来；alpha=255 会糊一整块白，把整页盖掉。
+    pub fn blitRGB(self: *Sheet, r: Rect, w: u32, h: u32, rgb: []const u8) void {
+        if (w == 0 or h == 0) return;
+        const x = r.x;
+        const y = r.y;
+        for (0..h) |yy| {
+            const dst_row = (@as(usize, y + @as(u32, @intCast(yy))) * self.width + x) * 4;
+            const src_row = yy * w * 3;
+            for (0..w) |xx| {
+                const s = src_row + xx * 3;
+                const o = dst_row + xx * 4;
+                self.pixels[o + 0] = rgb[s + 0];
+                self.pixels[o + 1] = rgb[s + 1];
+                self.pixels[o + 2] = rgb[s + 2];
+                self.pixels[o + 3] = 0;
+            }
+        }
+    }
+
     /// 预烘一张「圆角矩形软影」：内部 alpha 满、外缘按 soft 像素平滑衰减。
     /// 用的时候拉成一个 quad 贴在面板后面（顶点色染黑），零额外 pass、零额外 RT
     pub fn addShadow(self: *Sheet, size: u32, soft: f32) !Region {

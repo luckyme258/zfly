@@ -6,7 +6,11 @@
 //!     不跨线程共享句柄（WinHTTP 句柄跨线程用属于未定义行为范畴，别赌）；
 //!   - 任务里的 url / headers / body 由 Worker **自己拷一份**，调用方投完就能释放；
 //!   - 结果排队等 UI 线程 `take()`，body 归调用方，用完 `Result.deinit` 还给同一个 allocator；
-//!   - UI 侧不需要事件通知，每帧 `take()` 一次就行（配合 `ViewHook.FrameHook`）。
+//!   - 收结果有两条路，用哪条取决于界面怎么接的：
+//!     · 有帧回调（`ViewHook.FrameHook`）→ 每帧 `take()` 一次，**什么也不用配**；
+//!     · 没有帧回调、或界面只在"有事发生"时才推进 → 把窗口句柄交给 `wake_hwnd`，
+//!       每条结果落袋后 Worker 会主动投一条 `wake_msg`，窗口过程走 `hookEvent(.wake)` 重画一帧。
+//!       少了这一步，消息循环没有新消息就不出帧，`take()` 永远不会被调到，界面会卡在 loading。
 //!
 //! 同步原语用 SRWLOCK 做**短临界区**保护两个队列，工作线程没事干时每 5ms 轮询一次
 //! （`Sleep(5)`），不用条件变量：0.17 里 `std.Io.Condition` 要串 `Io` 句柄、等待还可取消，
@@ -16,9 +20,14 @@
 
 const std = @import("std");
 const net = @import("net.zig");
+const win32 = @import("win32/window.zig");
 const windows = std.os.windows;
 
 pub const max_headers: usize = 8;
+
+/// 结果落袋后投给 UI 的消息号。与 `app.zig` 的 `WM_APP_WAKE` 同一个真源
+/// （`win32/window.zig` 的 `WM_WAKE` = `WM_APP + 1`），窗口过程收到就走 `hookEvent(.wake)`。
+pub const wake_msg: u32 = win32.WM_WAKE;
 
 /// 空闲时工作线程的轮询间隔
 const idle_poll_ms: u32 = 5;
@@ -99,6 +108,10 @@ pub const Worker = struct {
     next_id: u32 = 1,
     stop: bool = false,
     thread: ?std.Thread = null,
+    /// UI 窗口句柄（用 `ViewApi.wakeHwnd()` 拿）。**0 = 不唤醒**，就是加这个字段之前的老行为。
+    /// 非 0 时，每条结果落袋后 Worker 在**出锁之后**投一条 `wake_msg`，界面靠这一条重画一帧
+    /// 才轮得到 `take()`。只由 UI 线程写（一般第一帧写一次），工作线程在持锁区内读，不另加锁。
+    wake_hwnd: usize = 0,
 
     pub fn init(alloc: std.mem.Allocator) Worker {
         return .{ .alloc = alloc };
@@ -196,11 +209,16 @@ pub const Worker = struct {
             defer j.deinit(self.alloc);
             const res = self.runJob(if (sess) |*s| s else null, &j);
             AcquireSRWLockExclusive(&self.srw);
-            self.done.append(self.alloc, res) catch {
+            var wake: usize = 0;
+            if (self.done.append(self.alloc, res)) |_| {
+                wake = self.wake_hwnd;
+            } else |_| {
                 var tmp = res;
                 tmp.deinit(self.alloc);
-            };
+            }
             ReleaseSRWLockExclusive(&self.srw);
+            // 必须出锁之后再 post：窗口过程在 UI 线程上跑，进锁的瞬间 take() 会撞上同一个 SRW。
+            if (wake != 0) _ = win32.PostMessageW(@ptrFromInt(wake), wake_msg, 0, 0);
         }
     }
 
@@ -271,6 +289,37 @@ test "坏 URL 由工作线程返回错误，主线程不阻塞" {
     try testing.expectEqual(net.Error.BadUrl, r.err.?);
     try testing.expectEqual(@as(u32, 7), r.tag);
     try testing.expect(!r.ok());
+}
+
+test "wake_msg 就是 WM_APP + 1，默认不唤醒（老行为）" {
+    // 0x8001：`app.zig` 的窗口过程只把这一条当成"出一帧"（`WM_APP_WAKE => hookEvent(.wake)`）
+    try testing.expectEqual(@as(u32, 0x8001), wake_msg);
+    const w = Worker.init(testing.allocator);
+    try testing.expectEqual(@as(usize, 0), w.wake_hwnd);
+}
+
+test "wake_hwnd 填了无效句柄也不影响取结果" {
+    var w = Worker.init(testing.allocator);
+    defer w.deinit();
+    // 0xDEAD 不是任何窗口：PostMessageW 只会返回 0，结果队列该照常工作
+    w.wake_hwnd = 0xDEAD;
+    try w.start();
+    _ = try w.submit(.{ .url = "not-a-url", .tag = 9 });
+
+    var waited_ms: u32 = 0;
+    var got: ?Result = null;
+    while (waited_ms < 5_000) : (waited_ms += 10) {
+        if (w.take()) |r| {
+            got = r;
+            break;
+        }
+        Sleep(10);
+    }
+
+    var r = got orelse return error.Timeout;
+    defer r.deinit(testing.allocator);
+    try testing.expectEqual(net.Error.BadUrl, r.err.?);
+    try testing.expectEqual(@as(u32, 9), r.tag);
 }
 
 test "超过 8 条请求头直接拒绝，不拷贝半截" {

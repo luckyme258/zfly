@@ -197,7 +197,9 @@ const cfg_watch_ms: u32 = 400;
 
 /// 外部定时器的 id 从这里往上发，避开 0（光标闪烁）/ 2（demo 演练）/ 3（cfg 轮询）
 const hook_timer_base: usize = 100;
-const WM_APP_WAKE: u32 = win32.WM_APP + 1;
+/// 号码定义在 `win32/window.zig` 的 `WM_WAKE`：`net_worker` 要往同一个 hwnd 投同一条消息，
+/// 两处各写一份迟早会漂，所以只留一个真源。
+const WM_APP_WAKE: u32 = win32.WM_WAKE;
 
 /// 第十七批：动画计时器。只在有补间在跑的时候开，跑完就 KillTimer——
 /// 静止时仍然零唤醒（这点和 cfg 轮询的 400ms 不一样，那个是一直开着）。
@@ -1208,6 +1210,14 @@ pub const App = struct {
             self.hostApp().needs_frame = true;
         }
 
+        /// 本窗口句柄的整数值，交给 `netWorker.Worker.wake_hwnd` 用：后台线程拿到之后，
+        /// 每条结果落袋都会投一条 `wake_msg` 主动叫醒界面，界面不用靠点击、也不用满帧
+        /// `requestFrame()` 空转来把结果收上来。窗口还没建好时返回 0（= 不唤醒）。
+        pub fn wakeHwnd(self: *ViewApi) usize {
+            const hwnd = self.hostApp().win.hwnd orelse return 0;
+            return @intFromPtr(hwnd);
+        }
+
         /// 线程安全唤醒。只 PostMessage，不排队；多次调用可合并为一次唤醒。
         pub fn wake(self: *ViewApi) void {
             const hwnd = self.hostApp().win.hwnd;
@@ -1705,7 +1715,8 @@ pub const App = struct {
         // outline 是 1500 ms、189 KB、25 次。
         // `ZFLY_TEXT_RASTER=outline` 退回旧的 4x 轮廓路线（需要亚像素相位时用），
         // `gdi` 退回更老的 4x + 盒平均。
-        // 可取值：gdi（4x + 盒平均）、outline（4x 未 hinting 轮廓）、hinted（1x 网格适配）
+        // `ct` 是 ClearType 3x1 三通道亚像素（只在后端双源混合可用时生效，否则照旧走默认档）。
+        // 可取值：gdi（4x + 盒平均）、outline（4x 未 hinting 轮廓）、hinted（1x 网格适配）、ct（三通道）
         var raster: text_mod.Raster = .hinted;
         const n3 = win32.GetEnvironmentVariableW(@ptrCast(std.unicode.utf8ToUtf16LeStringLiteral("ZFLY_TEXT_RASTER")), &buf, buf.len);
         if (n3 > 0 and n3 < buf.len) {
@@ -1716,6 +1727,12 @@ pub const App = struct {
                     raster = .gdi;
                 } else if (std.mem.eql(u8, v, "outline")) {
                     raster = .outline;
+                } else if (std.mem.eql(u8, v, "ct")) {
+                    // 设备不认双源混合就别烤三通道：烤了也画不出去，只会白占显存
+                    raster = if (self.backend != null and self.backend.?.ctSupported()) .ct else .hinted;
+                    if (raster == .hinted) {
+                        std.debug.print("[text] 后端不支持双源混合，ZFLY_TEXT_RASTER=ct 降级为 hinted\n", .{});
+                    }
                 } else {
                     raster = .hinted;
                 }

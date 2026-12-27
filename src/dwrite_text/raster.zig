@@ -48,6 +48,34 @@ pub const Bitmap = struct {
     alpha: []u8,
 };
 
+/// ClearType 3x1 的覆盖率图：**三通道**，每像素 3 字节（R,G,B = 三个子像素各自的覆盖率）。
+///
+/// 与 `Bitmap` 的唯一区别是横向采样：一个像素切成三个 1/3 宽的窗口各自算覆盖，
+/// 纵向仍然是 16 条子扫描线。清 Type 3x1 的语义就是"横向一个像素三个样本"，
+/// 所以这里把解析式跨度的拆分从 1px 网格换成 1/3px 网格，其余一律不动。
+pub const Bitmap3 = struct {
+    left: i32,
+    top: i32,
+    w: u32,
+    h: u32,
+    /// 3 字节/像素（行优先、像素内 RGBA 只填 RGB），调用方负责释放
+    rgb: []u8,
+};
+
+/// 展平 + 包围盒之后的一次性几何（`rasterize` / `rasterizeCt` 共用）
+const Geom = struct {
+    o: Outline,
+    left: i32,
+    top: i32,
+    w: u32,
+    h: u32,
+
+    fn deinit(self: *Geom) void {
+        self.o.pts.deinit(std.heap.page_allocator);
+        self.o.starts.deinit(std.heap.page_allocator);
+    }
+};
+
 inline fn fx(v: Fixed) f32 {
     return @as(f32, @floatFromInt(v.value)) + @as(f32, @floatFromInt(v.fract)) / 65536.0;
 }
@@ -90,9 +118,35 @@ pub fn outlineBounds(native: []const u8, scale: f32, shift: f32) !Bounds {
 /// `scale` = 逻辑像素 / 字体单位（或 1/4 设备单位）；`shift` = 亚像素相位（向右为正）；
 /// `expand` = 轮廓外扩量（逻辑像素，字干加粗用；0 = 按真实字重画）。
 pub fn rasterize(native: []const u8, scale: f32, shift: f32, expand: f32) !Bitmap {
+    var g = try buildGeom(native, scale, shift, expand);
+    defer g.deinit();
+
+    const alpha = try std.heap.page_allocator.alloc(u8, @as(usize, g.w) * g.h);
+    errdefer std.heap.page_allocator.free(alpha);
+    try fill(g.o, g.left, g.top, g.w, g.h, alpha, 1);
+
+    return .{ .left = g.left, .top = g.top, .w = g.w, .h = g.h, .alpha = alpha };
+}
+
+/// 同一段轮廓的 ClearType 3x1 三通道覆盖率（横向 1/3 像素三个样本）。
+/// 包围盒与 `rasterize` 完全一致（同一份 Geom），所以两套图集能共用同一个块位置。
+pub fn rasterizeCt(native: []const u8, scale: f32, shift: f32, expand: f32) !Bitmap3 {
+    var g = try buildGeom(native, scale, shift, expand);
+    defer g.deinit();
+
+    const rgb = try std.heap.page_allocator.alloc(u8, @as(usize, g.w) * g.h * 3);
+    errdefer std.heap.page_allocator.free(rgb);
+    try fill(g.o, g.left, g.top, g.w, g.h, rgb, 3);
+
+    return .{ .left = g.left, .top = g.top, .w = g.w, .h = g.h, .rgb = rgb };
+}
+
+fn buildGeom(native: []const u8, scale: f32, shift: f32, expand: f32) !Geom {
     var o = Outline{};
-    defer o.pts.deinit(std.heap.page_allocator);
-    defer o.starts.deinit(std.heap.page_allocator);
+    errdefer {
+        o.pts.deinit(std.heap.page_allocator);
+        o.starts.deinit(std.heap.page_allocator);
+    }
 
     try flatten(&o, native, scale, shift);
     if (o.pts.items.len < 3) return error.EmptyOutline;
@@ -107,11 +161,7 @@ pub fn rasterize(native: []const u8, scale: f32, shift: f32, expand: f32) !Bitma
     const w: u32 = @intCast(@max(1, @as(i32, @intFromFloat(@ceil(o.max_x))) - left));
     const h: u32 = @intCast(@max(1, top - bottom));
 
-    const alpha = try std.heap.page_allocator.alloc(u8, @as(usize, w) * h);
-    errdefer std.heap.page_allocator.free(alpha);
-    try fill(o, left, top, w, h, alpha);
-
-    return .{ .left = left, .top = top, .w = w, .h = h, .alpha = alpha };
+    return .{ .o = o, .left = left, .top = top, .w = w, .h = h };
 }
 
 /// 把每个 contour 的顶点沿外法线推 `d` 像素（字干加粗的正确做法：动几何，不动 alpha）。
@@ -296,9 +346,13 @@ fn dist(a: Pt, b: Pt) f32 {
 const Crossing = struct { x: f32, dir: i8 };
 
 /// 扫描线填充：每行 16 条子扫描线，横向按面积精确拆分。
-fn fill(o: Outline, left: i32, top: i32, w: u32, h: u32, out: []u8) !void {
-    const wf = @as(f32, @floatFromInt(w));
-    const acc = try std.heap.page_allocator.alloc(f32, w + 2);
+/// `cha` = 1（灰度）或 3（ClearType 3x1）：横向网格从 1px 换成 1/3px，
+/// 归一化随宽度一起变（每个子窗口的满格长度是 1/cha 而不是 1）。
+fn fill(o: Outline, left: i32, top: i32, w: u32, h: u32, out: []u8, cha: u32) !void {
+    const chaf: f32 = @floatFromInt(cha);
+    const sw: usize = @as(usize, w) * cha;
+    const swf: f32 = @floatFromInt(sw);
+    const acc = try std.heap.page_allocator.alloc(f32, sw + 2);
     defer std.heap.page_allocator.free(acc);
 
     var xs: [512]Crossing = undefined;
@@ -344,17 +398,20 @@ fn fill(o: Outline, left: i32, top: i32, w: u32, h: u32, out: []u8) !void {
                 if (!was_in and now_in) {
                     span_start = c.x;
                 } else if (was_in and !now_in) {
-                    addSpan(acc, span_start, c.x, wf);
+                    addSpan(acc, span_start * chaf, c.x * chaf, swf);
                 }
             }
         }
 
-        // 归一化：acc 里是"整条跨度覆盖多少"的累加，除以子扫描线数
+        // 归一化：addSpan 把跨度拆进"格子"，一个格子被整格覆盖就累加 1.0
+        // （cha=3 时格子宽 1/3 px，但每格满值仍是 1.0），所以覆盖率 = acc / 子扫描线数。
+        // 这里不能再乘 cha —— 乘了会把三通道整体提亮 3 倍并被 clamp 在 255
+        // （ct_probe 的"三通道均值 == 同级灰度覆盖率"自洽检查会立刻发现）。
         const inv: f32 = 255.0 / @as(f32, @floatFromInt(SUBS));
-        var x: u32 = 0;
-        while (x < w) : (x += 1) {
-            const v = acc[x] * inv;
-            out[@as(usize, y) * w + x] = @intFromFloat(std.math.clamp(v, 0.0, 255.0));
+        var k: usize = 0;
+        while (k < sw) : (k += 1) {
+            const v = acc[k] * inv;
+            out[@as(usize, y) * sw + k] = @intFromFloat(std.math.clamp(v, 0.0, 255.0));
         }
     }
 }
@@ -388,4 +445,75 @@ fn sortCrossings(list: []Crossing) void {
         while (j > 0 and list[j - 1].x > v.x) : (j -= 1) list[j] = list[j - 1];
         list[j] = v;
     }
+}
+
+// ---------------- 自证测试：三通道必须是"1px 三等分"，不是"提亮 3 倍" ----------------
+
+fn rectOutline(pts: []const Pt, starts: []const usize) Outline {
+    var o = Outline{};
+    for (pts) |p| o.pts.append(std.heap.page_allocator, p) catch unreachable;
+    for (starts) |s| o.starts.append(std.heap.page_allocator, s) catch unreachable;
+    return o;
+}
+
+fn freeOutline(o: *Outline) void {
+    o.pts.deinit(std.heap.page_allocator);
+    o.starts.deinit(std.heap.page_allocator);
+}
+
+test "fill cha=3：左边缘按 1/3 子窗口分列，R/G/B 不同" {
+    // 矩形 x∈[0.4,10.0)。注意 y 向上（fill 里用 top - y 翻过来），这里 y∈[0,4) 铺满所有行。
+    const ps = [_]Pt{ .{ .x = 0.4, .y = 0 }, .{ .x = 10.0, .y = 0 }, .{ .x = 10.0, .y = 4 }, .{ .x = 0.4, .y = 4 } };
+    const st = [_]usize{0};
+    var o = rectOutline(&ps, &st);
+    defer freeOutline(&o);
+
+    const w: u32 = 10;
+    const h: u32 = 4;
+    const out = try std.heap.page_allocator.alloc(u8, @as(usize, w) * h * 3);
+    defer std.heap.page_allocator.free(out);
+    try fill(o, 0, 4, w, h, out, 3);
+
+    // 左边缘列：子窗口 [0,1/3) 完全在矩形外 → R=0；[1/3,2/3) 覆盖 0.4~2/3 ≈ 80%；
+    // [2/3,1) 完全在内 → B=255。这一列三通道必须不同，且 R<G<B。
+    const r0 = out[0];
+    const g0 = out[1];
+    const b0 = out[2];
+    try std.testing.expect(r0 == 0);
+    try std.testing.expect(g0 >= 190 and g0 <= 215);
+    try std.testing.expect(b0 == 255);
+
+    // 中间列整列覆盖 → 三通道都满
+    const ci = (@as(usize, 1) * w + 5) * 3;
+    try std.testing.expectEqual(@as(u8, 255), out[ci]);
+    try std.testing.expectEqual(@as(u8, 255), out[ci + 1]);
+    try std.testing.expectEqual(@as(u8, 255), out[ci + 2]);
+}
+
+test "fill cha=3：三通道均值等于同级 1x 覆盖率（提亮/归一化错误会立刻炸）" {
+    // 斜边三角形：横向覆盖是按列拆开的，这条不变量才有区分力（整块实心区域两者恒等）
+    const ps = [_]Pt{ .{ .x = 0.0, .y = 0.0 }, .{ .x = 12.0, .y = 0.0 }, .{ .x = 0.0, .y = 9.0 } };
+    const st = [_]usize{0};
+    var o = rectOutline(&ps, &st);
+    defer freeOutline(&o);
+
+    const w: u32 = 12;
+    const h: u32 = 9;
+    const gray = try std.heap.page_allocator.alloc(u8, @as(usize, w) * h);
+    defer std.heap.page_allocator.free(gray);
+    const rgb = try std.heap.page_allocator.alloc(u8, @as(usize, w) * h * 3);
+    defer std.heap.page_allocator.free(rgb);
+    try fill(o, 0, 9, w, h, gray, 1);
+    try fill(o, 0, 9, w, h, rgb, 3);
+
+    var worst: i32 = 0;
+    var i: usize = 0;
+    while (i < gray.len) : (i += 1) {
+        const sum: i32 = @as(i32, rgb[i * 3]) + @as(i32, rgb[i * 3 + 1]) + @as(i32, rgb[i * 3 + 2]);
+        const mean: i32 = @divTrunc(sum + 1, 3); // +1 是四舍五入
+        const d: i32 = @intCast(@abs(mean - @as(i32, gray[i])));
+        if (d > worst) worst = d;
+    }
+    // 只有逐通道取整误差，允许 2/255
+    try std.testing.expect(worst <= 2);
 }
